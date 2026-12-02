@@ -268,3 +268,27 @@ def test_draft_drops_past_due_when_missing_lookup_fails(mock_client, client):
         draft = client.get(f"/api/review?date={D}").get_json()["draft"]
     assert [i["id"] for i in draft["items"]] == ["asg:3"]
     assert draft["error"] is None
+
+
+@patch("app.canvas_client")
+def test_draft_drops_items_matching_ignored_title_patterns(mock_client, client):
+    day = _day(tasks=[{"course_id": "9", "course_name": "PE", "items": [
+        {"title": "COMPLETE - your exercise time for the day"}, {"title": "Workout log"}]}])
+    day["assignments"] = [_asg("5", None) | {"title": "W13: 12/2 Math Notes Upload "},
+                          _asg("6", None) | {"title": "Multiply Mixed Numbers IXL"}]
+    _login(client)
+    with patch("app.build_day", return_value=day), \
+         patch("app._load_ignore", return_value={"title_patterns": ["math notes upload", "Exercise Time"]}):
+        items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
+    assert [i["label"] for i in items] == ["Workout log", "Multiply Mixed Numbers IXL"]
+
+
+@patch("app.canvas_client")
+def test_draft_skips_continue_items(mock_client, client):
+    day = _day(tasks=[{"course_id": "9", "course_name": "Hum", "items": [
+        {"title": "Narrative Pt 3: Final Draft", "type_label": "continue"},
+        {"title": "Independent Reading", "type_label": "reading"}]}])
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
+    assert [i["label"] for i in items] == ["Independent Reading"]

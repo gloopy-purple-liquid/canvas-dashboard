@@ -44,28 +44,36 @@ def _missing_ids():
         return set()
 
 
-def _only_open_past_due(day):
-    """Keep past-due assignments only if Canvas still lists them as missing (submitted ones drop off)."""
+def _trim_day(day):
+    """Keep past-due assignments only if Canvas still lists them as missing (submitted ones drop off);
+    drop homepage "continue" items."""
     start = day.get("today_start_utc") or ""
-    if not start:
-        return day
     missing = None
     kept = []
     for a in day.get("assignments", []):
-        if a.get("due_at") and a["due_at"] < start:
+        if start and a.get("due_at") and a["due_at"] < start:
             if missing is None:
                 missing = _missing_ids()
             if str(a["id"]) not in missing:
                 continue
             a = {**a, "title": f"Catch-up: {a.get('title', '')}", "late": True}
         kept.append(a)
-    return {**day, "assignments": kept}
+    # "continue" homepage items are multi-day work; the assignment shows up on its due day instead.
+    tasks = [{**b, "items": [t for t in b.get("items", []) if t.get("type_label") != "continue"]}
+             for b in day.get("tasks", [])]
+    return {**day, "assignments": kept, "tasks": tasks}
+
+
+def _drop_ignored_titles(items):
+    """ignore.json "title_patterns": case-insensitive substrings for recurring items to skip."""
+    patterns = [p.lower() for p in _app()._load_ignore().get("title_patterns", []) if p.strip()]
+    return [i for i in items if not any(p in (i.get("label") or "").lower() for p in patterns)]
 
 
 def _build_draft(date):
     try:
-        day = _only_open_past_due(_app().build_day(date, local_tzoffset(date)))
-        return {"items": day_to_items(day), "error": None, "built_at": _now()}
+        day = _trim_day(_app().build_day(date, local_tzoffset(date)))
+        return {"items": _drop_ignored_titles(day_to_items(day)), "error": None, "built_at": _now()}
     except Exception as exc:
         return {"items": [], "error": str(exc), "built_at": _now()}
 
