@@ -86,6 +86,22 @@ def _extract_range_start_time(text):
     return f"{hour}:{minute} AM"
 
 
+def _extract_bare_time(text):
+    # Fallback for "Live Class at 9:00!" / "@ 1:30" with no am/pm. Only used on a
+    # line already identified as the live class. 7-11 -> AM, 12-6 -> PM.
+    m = re.search(r'(?:@|\bat\b)\s*(\d{1,2}):(\d{2})\b', text, re.I)
+    if not m:
+        return ""
+    hour = int(m.group(1))
+    if 7 <= hour <= 11:
+        ampm = "AM"
+    elif hour == 12 or 1 <= hour <= 6:
+        ampm = "PM"
+    else:
+        return ""
+    return f"{hour}:{m.group(2)} {ampm}"
+
+
 def _clean_text(fragment):
     text = re.sub(r"<[^>]+>", " ", fragment)
     text = html.unescape(text)
@@ -109,7 +125,7 @@ def parse_homepage_day(body, weekday):
             continue
         if _is_live_class(text):
             if result["live_class"] is None:
-                time = extract_class_time(text) or _extract_range_start_time(text)
+                time = extract_class_time(text) or _extract_range_start_time(text) or _extract_bare_time(text)
                 result["live_class"] = {"title": "Live Class", "time": time}
             continue
         item_m = re.search(r'href="[^"]*?/courses/\d+/modules/items/(\w+)"', li)

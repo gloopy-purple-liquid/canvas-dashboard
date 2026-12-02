@@ -566,3 +566,13 @@ def test_parse_homepage_day_live_class_recordings_is_not_live_class():
     assert r["live_class"] is None
     assert len(r["tasks"]) == 1
     assert r["tasks"][0]["item_id"] == "9"
+
+
+def test_live_class_bare_time_without_ampm():
+    from canvas_client import parse_homepage_day
+    body = '<div id="tab5"><ul><li>ATTEND: Live Class at 9:00!</li><li><a href="x">Class Slides</a></li></ul></div>'
+    assert parse_homepage_day(body, 4)["live_class"]["time"] == "9:00 AM"
+    body = '<div id="tab5"><ul><li>Attend Live Class @ 1:30</li></ul></div>'
+    assert parse_homepage_day(body, 4)["live_class"]["time"] == "1:30 PM"
+    body = '<div id="tab5"><ul><li>Attend Live Class (link in Zoom tab)</li></ul></div>'
+    assert parse_homepage_day(body, 4)["live_class"]["time"] == ""
