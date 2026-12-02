@@ -5,7 +5,9 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, redirect, request, session
+from datetime import date as date_cls
+
+from flask import Blueprint, jsonify, redirect, render_template, request, session
 
 import store
 from day_items import _short_course_name, day_to_items, local_today, local_tzoffset
@@ -65,6 +67,35 @@ def _courses():
 
 def _date_arg(body=None):
     return (body or {}).get("date") or request.args.get("date") or local_today()
+
+
+@review_bp.route("/review/login", methods=["GET"])
+def login_page():
+    return render_template("review_login.html")
+
+
+@review_bp.route("/review")
+@parent_required
+def review_page():
+    return render_template("review.html", today=local_today(),
+                           canvas_base_url=os.getenv("CANVAS_BASE_URL", "").rstrip("/"))
+
+
+@review_bp.route("/print")
+@parent_required
+def print_page():
+    date = _date_arg()
+    published = store.load_published(store.data_dir(), date)
+    items = published["items"] if published else get_or_build_draft(date)["items"]
+    classes = [i for i in items if i.get("kind") == "class"]
+    groups = {}
+    for i in items:
+        if i.get("kind") == "task":
+            groups.setdefault(i.get("course_name") or "", []).append(i)
+    label = date_cls.fromisoformat(date).strftime("%A, %B %-d")
+    return render_template("print.html", date=date, date_label=label, is_draft=published is None,
+                           classes=classes, task_groups=list(groups.items()),
+                           settings=store.load_settings(store.data_dir()))
 
 
 @review_bp.route("/review/login", methods=["POST"])

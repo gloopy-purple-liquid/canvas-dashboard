@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parent check: sign in</title>
+<style>
+  body { font: 18px/1.4 -apple-system, system-ui, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; background: #f6f5f2; color: #222; }
+  form { background: #fff; padding: 28px; border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.08); width: min(320px, 90vw); }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  input { font-size: 24px; width: 100%; box-sizing: border-box; padding: 10px; letter-spacing: .3em; text-align: center; border: 1px solid #ccc; border-radius: 10px; }
+  button { margin-top: 14px; width: 100%; font-size: 18px; padding: 12px; border: 0; border-radius: 10px; background: #2d6a4f; color: #fff; }
+</style>
+</head>
+<body>
+<form method="post" action="/review/login">
+  <h1>Parent check</h1>
+  <input name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" autofocus>
+  <button type="submit">Sign in</button>
+</form>
+</body>
+</html>

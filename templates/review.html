@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Parent check</title>
+<style>
+  :root { --ink:#1f2328; --muted:#6a737d; --line:#e3e1dc; --bg:#f6f5f2; --card:#fff; --go:#2d6a4f; --warn:#b54708; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.4 -apple-system, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 480px; margin: 0 auto; padding: 12px 14px 80px; }
+  header { position: sticky; top: 0; background: var(--bg); padding: 10px 0 8px; z-index: 2; }
+  .daynav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .daynav button { font-size: 22px; background: none; border: 0; padding: 6px 12px; color: var(--ink); }
+  .daynav h1 { font-size: 19px; margin: 0; text-align: center; flex: 1; }
+  .send { width: 100%; margin-top: 8px; font-size: 18px; font-weight: 600; padding: 14px; border: 0; border-radius: 12px; background: var(--go); color: #fff; }
+  .send.sent { background: #dfeee6; color: var(--go); }
+  .links { display: flex; justify-content: space-between; font-size: 14px; margin-top: 8px; }
+  .links a { color: var(--muted); }
+  .error { background: #fdecea; color: #8a1c1c; border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 15px; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 22px 4px 6px; }
+  .card { background: var(--card); border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+  .row { display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--line); min-height: 56px; }
+  .row:first-child { border-top: 0; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .course { font-size: 13px; color: var(--muted); }
+  .row .label { overflow-wrap: anywhere; }
+  .row .time { font-weight: 600; min-width: 74px; }
+  .row .zoom { font-size: 12px; color: var(--go); }
+  .row .manual { font-size: 11px; color: var(--warn); margin-left: 4px; }
+  .icon { background: none; border: 0; font-size: 18px; padding: 8px; color: var(--muted); }
+  .add { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 16px 12px; font-size: 17px; color: var(--go); font-weight: 600; }
+  form.inline { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; background: #fbfaf8; }
+  form.inline select, form.inline input { font-size: 17px; padding: 10px; border: 1px solid #ccc; border-radius: 8px; width: 100%; }
+  form.inline .btns { display: flex; gap: 8px; }
+  form.inline button { flex: 1; font-size: 17px; padding: 10px; border-radius: 8px; border: 0; background: var(--go); color: #fff; }
+  form.inline button.cancel { background: #e9e7e2; color: var(--ink); }
+  .canvas-links { font-size: 14px; margin-top: 20px; color: var(--muted); }
+  .canvas-links a { display: inline-block; margin: 4px 10px 4px 0; color: var(--muted); }
+  .empty { padding: 14px 12px; color: var(--muted); font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="daynav">
+      <button id="prev" aria-label="Previous day">‹</button>
+      <h1 id="title">Loading…</h1>
+      <button id="next" aria-label="Next day">›</button>
+    </div>
+    <button id="send" class="send">Send to student</button>
+    <div class="links">
+      <a href="#" id="rebuild">↻ Rebuild from Canvas</a>
+      <a href="#" id="print">🖨 Print</a>
+    </div>
+  </header>
+  <div id="error" class="error" hidden></div>
+
+  <h2>Classes</h2>
+  <div class="card" id="classes"></div>
+  <h2>Tasks</h2>
+  <div class="card" id="tasks"></div>
+  <div class="canvas-links" id="canvas-links"></div>
+</main>
+
+<script>
+const CANVAS = {{ canvas_base_url | tojson }};
+let date = new URLSearchParams(location.search).get("date") || {{ today | tojson }};
+let state = null;  // {draft, published, courses}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function shiftDate(n) {
+  const d = new Date(date + "T12:00:00");
+  d.setDate(d.getDate() + n);
+  date = d.toISOString().slice(0, 10);
+  history.replaceState(null, "", "?date=" + date);
+  load();
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" },
+                               body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = "/review/login"; throw new Error("login"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+async function load() {
+  $("title").textContent = new Date(date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  state = await api("GET", "/api/review?date=" + date);
+  render();
+}
+
+function sameItems(a, b) {
+  return JSON.stringify((a || []).map(i => [i.id, i.label, i.time])) === JSON.stringify((b || []).map(i => [i.id, i.label, i.time]));
+}
+
+function render() {
+  const { draft, published, courses } = state;
+  $("error").hidden = !draft.error;
+  $("error").textContent = draft.error ? "Couldn't read Canvas: " + draft.error + ". You can still add items by hand." : "";
+
+  const send = $("send");
+  if (published && sameItems(published.items, draft.items)) {
+    const t = new Date(published.published_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    send.textContent = "Sent ✓ " + t; send.classList.add("sent");
+  } else {
+    send.textContent = published ? "Re-send to student" : "Send to student"; send.classList.remove("sent");
+  }
+
+  const classes = draft.items.filter(i => i.kind === "class");
+  const tasks = draft.items.filter(i => i.kind === "task");
+  $("classes").innerHTML = (classes.length ? classes.map(row).join("") : '<div class="empty">No classes found.</div>') + addButton("class");
+  $("tasks").innerHTML = (tasks.length ? tasks.map(row).join("") : '<div class="empty">No tasks found.</div>') + addButton("task");
+  $("canvas-links").innerHTML = "Compare in Canvas: " + courses.map(c => `<a href="${esc(CANVAS)}/courses/${esc(c.id)}" target="_blank">${esc(c.name)} ↗</a>`).join("");
+}
+
+function row(i) {
+  return `<div class="row" data-id="${esc(i.id)}">
+    ${i.kind === "class" ? `<span class="time">${esc(i.time || "—")}</span>` : ""}
+    <div class="main">
+      <div class="course">${esc(i.course_name)}${i.source === "manual" ? '<span class="manual">added</span>' : ""}</div>
+      <div class="label">${esc(i.label)}${i.optional ? " <em>(optional)</em>" : ""}</div>
+      ${i.kind === "class" && i.zoom_url ? '<div class="zoom">Zoom ✓</div>' : ""}
+    </div>
+    <button class="icon" data-act="edit" aria-label="Edit">✎</button>
+    <button class="icon" data-act="del" aria-label="Remove">✕</button>
+  </div>`;
+}
+
+function addButton(kind) {
+  return `<button class="add" data-add="${kind}">+ add ${kind}</button>`;
+}
+
+function courseOptions(selected) {
+  const last = selected ?? localStorage.getItem("lastCourse");
+  return state.courses.map(c => `<option value="${esc(c.id)}" ${c.id === last ? "selected" : ""}>${esc(c.name)}</option>`).join("")
+    + `<option value="" ${last === "" ? "selected" : ""}>Other / none</option>`;
+}
+
+function openForm(container, kind, item) {
+  container.querySelectorAll("form.inline").forEach(f => f.remove());
+  const f = document.createElement("form");
+  f.className = "inline";
+  f.innerHTML = `
+    <select name="course_id">${courseOptions(item ? (item.course_id || "") : undefined)}</select>
+    <input name="label" placeholder="${kind === "class" ? "e.g. Science live class" : "e.g. Finish worksheet 4"}" value="${esc(item ? item.label : "")}" required>
+    ${kind === "class" ? `<input name="time" placeholder="Time, e.g. 1:00 PM" value="${esc(item ? item.time || "" : "")}">` : ""}
+    <div class="btns"><button type="button" class="cancel">Cancel</button><button type="submit">${item ? "Save" : "Add"}</button></div>`;
+  f.querySelector(".cancel").onclick = () => f.remove();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(f));
+    localStorage.setItem("lastCourse", data.course_id);
+    if (item) await api("PATCH", "/api/review/items/" + encodeURIComponent(item.id), { date, ...data });
+    else await api("POST", "/api/review/items", { date, kind, ...data });
+    await load();
+  };
+  if (item) container.querySelector(`[data-id="${CSS.escape(item.id)}"]`).after(f);
+  else container.querySelector("[data-add]").before(f);
+  f.querySelector("input[name=label]").focus();
+}
+
+document.addEventListener("click", async (e) => {
+  const add = e.target.closest("[data-add]");
+  if (add) { openForm(add.parentElement, add.dataset.add); return; }
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const id = btn.closest(".row").dataset.id;
+  const item = state.draft.items.find(i => i.id === id);
+  if (btn.dataset.act === "edit") openForm(btn.closest(".card"), item.kind, item);
+  if (btn.dataset.act === "del") {
+    await api("DELETE", "/api/review/items/" + encodeURIComponent(id) + "?date=" + date);
+    await load();
+  }
+});
+
+$("prev").onclick = () => shiftDate(-1);
+$("next").onclick = () => shiftDate(1);
+$("send").onclick = async () => { await api("POST", "/api/review/publish", { date }); await load(); };
+$("rebuild").onclick = async (e) => { e.preventDefault(); await api("POST", "/api/review/rebuild?date=" + date); await load(); };
+$("print").onclick = (e) => { e.preventDefault(); location.href = "/print?date=" + date; };
+load().catch(err => { $("error").hidden = false; $("error").textContent = err.message; });
+</script>
+</body>
+</html>

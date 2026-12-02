@@ -156,3 +156,38 @@ def test_publish_copies_draft_items(mock_client, client, tmp_path):
     assert client.post("/api/review/publish", json={"date": D}).status_code == 200
     pub = store.load_published(str(tmp_path), D)
     assert [i["id"] for i in pub["items"]] == ["class:7:10:00 AM"]
+
+
+def test_review_page_redirects_to_login_without_session(client):
+    resp = client.get("/review")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/review/login")
+    assert client.get("/review/login").status_code == 200
+
+
+def test_review_page_renders_with_session(client):
+    _login(client)
+    resp = client.get("/review")
+    assert resp.status_code == 200
+    assert b"Send to student" in resp.data
+
+
+@patch("app.canvas_client")
+def test_print_shows_published_items(mock_client, client, tmp_path):
+    store.publish(str(tmp_path), D, [
+        {"id": "a", "kind": "class", "course_name": "Sci", "label": "Sci live", "time": "10:00 AM"},
+        {"id": "b", "kind": "task", "course_name": "Math", "label": "Worksheet 4", "time": None},
+    ], by="t")
+    _login(client)
+    html = client.get(f"/print?date={D}").get_data(as_text=True)
+    assert "Sci live" in html and "Worksheet 4" in html
+    assert "DRAFT" not in html
+
+
+@patch("app.canvas_client")
+def test_print_falls_back_to_draft_with_banner(mock_client, client):
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        html = client.get(f"/print?date={D}").get_data(as_text=True)
+    assert "DRAFT" in html
+    assert "Sci — Live Class" in html

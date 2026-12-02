@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checklist {{ date_label }}</title>
+<style>
+  body { font: 20px/1.5 Georgia, "Times New Roman", serif; margin: 32px auto; max-width: 720px; color: #111; padding: 0 16px; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  .sub { color: #555; margin: 0 0 20px; font-size: 18px; }
+  .banner { border: 2px dashed #b00; color: #b00; padding: 8px 12px; margin-bottom: 18px; font-weight: bold; }
+  h2 { font-size: 22px; border-bottom: 2px solid #111; padding-bottom: 2px; margin: 24px 0 8px; }
+  h3 { font-size: 19px; margin: 14px 0 4px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { padding: 6px 0; display: flex; gap: 12px; align-items: baseline; }
+  .box { font-size: 26px; line-height: 1; }
+  .time { font-weight: bold; min-width: 90px; }
+  .nav { margin-bottom: 20px; font-family: system-ui, sans-serif; font-size: 16px; }
+  @media print { .nav { display: none; } body { margin: 0 auto; } }
+</style>
+</head>
+<body>
+<div class="nav"><a href="/review?date={{ date }}">← Back to check</a> · <a href="#" onclick="window.print();return false">Print</a></div>
+<h1>{% if settings.student_name %}{{ settings.student_name }}'s day{% else %}Today's list{% endif %}</h1>
+<p class="sub">{{ date_label }}</p>
+{% if is_draft %}<div class="banner">DRAFT, not yet checked</div>{% endif %}
+{% if classes %}
+<h2>Classes</h2>
+<ul>{% for i in classes %}<li><span class="box">☐</span><span class="time">{{ i.time or "" }}</span><span>{{ i.label }}</span></li>{% endfor %}</ul>
+{% endif %}
+{% if task_groups %}
+<h2>Tasks</h2>
+{% for course, items in task_groups %}
+<h3>{{ course or "Other" }}</h3>
+<ul>{% for i in items %}<li><span class="box">☐</span><span>{{ i.label }}{% if i.optional %} <em>(optional)</em>{% endif %}</span></li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+{% if not classes and not task_groups %}<p>Nothing on the list.</p>{% endif %}
+</body>
+</html>
