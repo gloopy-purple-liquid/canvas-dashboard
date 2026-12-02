@@ -1,6 +1,7 @@
 """Parent review: build a draft day from Canvas, let a parent fix it, publish it."""
 import functools
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -44,9 +45,18 @@ def _missing_ids():
         return set()
 
 
+_WEEK_DATE_PREFIX = re.compile(r"^\s*(w\d+\w*)?[\s:_-]*(\d{1,2}/\d{1,2})?")
+
+
+def _title_key(course_id, title):
+    """'W13:12/4 Exit Ticket' and 'EXIT TICKET' in the same course compare equal."""
+    rest = _WEEK_DATE_PREFIX.sub("", (title or "").lower(), count=1)
+    return str(course_id), re.sub(r"[^a-z0-9]+", "", rest)
+
+
 def _trim_day(day):
     """Keep past-due assignments only if Canvas still lists them as missing (submitted ones drop off);
-    drop homepage "continue" items."""
+    drop homepage "continue" items and homepage items that duplicate an assignment by title."""
     start = day.get("today_start_utc") or ""
     missing = None
     kept = []
@@ -59,7 +69,9 @@ def _trim_day(day):
             a = {**a, "title": f"Catch-up: {a.get('title', '')}", "late": True}
         kept.append(a)
     # "continue" homepage items are multi-day work; the assignment shows up on its due day instead.
-    tasks = [{**b, "items": [t for t in b.get("items", []) if t.get("type_label") != "continue"]}
+    asg_keys = {_title_key(a.get("course_id"), a.get("title")) for a in day.get("assignments", [])}
+    tasks = [{**b, "items": [t for t in b.get("items", []) if t.get("type_label") != "continue"
+                             and _title_key(b.get("course_id"), t.get("title")) not in asg_keys]}
              for b in day.get("tasks", [])]
     return {**day, "assignments": kept, "tasks": tasks}
 

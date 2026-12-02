@@ -292,3 +292,20 @@ def test_draft_skips_continue_items(mock_client, client):
     with patch("app.build_day", return_value=day):
         items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
     assert [i["label"] for i in items] == ["Independent Reading"]
+
+
+@patch("app.canvas_client")
+def test_draft_drops_homepage_tasks_that_duplicate_assignments(mock_client, client):
+    day = _day(tasks=[{"course_id": "7", "course_name": "Sci", "items": [
+        {"title": "EXIT TICKET"}, {"title": "W13 - Narrative Pt 3: Final Draft"},
+        {"title": "W13:12/4 Word Problem"}, {"title": "Independent Reading"}]}])
+    day["assignments"] = [_asg("1", None) | {"title": "W13: Exit Ticket"},
+                          _asg("2", None) | {"title": "W13 Narrative Pt 3: Final Draft"},
+                          _asg("3", None) | {"title": "W13:12/4 Word Problem"},
+                          _asg("4", None) | {"title": "Exit Ticket", "course_id": "8"}]
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
+    assert [i["id"] for i in items if i["id"].startswith("task:")] == [
+        next(i["id"] for i in items if i["label"] == "Independent Reading")]
+    assert [i["id"] for i in items if i["id"].startswith("asg:")] == ["asg:1", "asg:2", "asg:3", "asg:4"]
