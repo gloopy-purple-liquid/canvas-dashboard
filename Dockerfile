@@ -5,8 +5,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py canvas_client.py ./
+COPY *.py ./
 COPY templates/ templates/
+COPY static/ static/
 
 RUN mkdir -p /config
 ENV DATA_DIR=/config
