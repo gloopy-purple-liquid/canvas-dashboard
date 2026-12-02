@@ -96,6 +96,11 @@ from student import student_bp  # noqa: E402
 app.register_blueprint(review_bp)
 app.register_blueprint(student_bp)
 
+if os.getenv("HA_URL") and os.getenv("HA_TOKEN") and not os.getenv("PYTEST_CURRENT_TEST"):
+    import scheduler  # noqa: E402
+
+    scheduler.start()
+
 canvas_client = CanvasClient(
     os.getenv("CANVAS_BASE_URL", ""),
     os.getenv("CANVAS_TOKEN", ""),
