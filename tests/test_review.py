@@ -1,0 +1,158 @@
+import json
+import os
+from unittest.mock import patch
+
+import pytest
+
+import store
+from app import app as flask_app
+
+D = "2026-12-02"  # a Wednesday
+
+
+def _day(schedule=(), tasks=()):
+    return {"date": D, "homepage_available": True, "schedule": list(schedule),
+            "tasks": list(tasks), "assignments": [], "today_start_utc": ""}
+
+
+ONE_CLASS = _day(schedule=[{"time": "10:00 AM", "title": "Sci — Live Class", "zoom_url": "https://z/1",
+                            "course_id": "7", "course_name": "Sci"}])
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("REVIEW_PIN", "1234")
+    flask_app.config["TESTING"] = True
+    with flask_app.test_client() as c:
+        yield c
+
+
+def _login(c):
+    return c.post("/review/login", data={"pin": "1234"})
+
+
+def _misses(tmp_path):
+    p = os.path.join(str(tmp_path), "misses.jsonl")
+    if not os.path.exists(p):
+        return []
+    return [json.loads(l) for l in open(p).read().splitlines()]
+
+
+def test_review_api_requires_pin(client):
+    assert client.get(f"/api/review?date={D}").status_code == 401
+    assert _login(client).status_code == 302
+    with patch("app.build_day", return_value=_day()), patch("app.canvas_client"):
+        assert client.get(f"/api/review?date={D}").status_code == 200
+
+
+def test_wrong_pin_rejected(client):
+    assert client.post("/review/login", data={"pin": "0000"}).status_code == 401
+    assert client.get(f"/api/review?date={D}").status_code == 401
+
+
+@patch("app.canvas_client")
+def test_review_builds_and_saves_draft(mock_client, client, tmp_path):
+    mock_client.get_active_courses.return_value = [{"id": 7, "name": "Sci"}]
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS) as bd:
+        r1 = client.get(f"/api/review?date={D}").get_json()
+        r2 = client.get(f"/api/review?date={D}").get_json()
+    assert bd.call_count == 1
+    assert len(r1["draft"]["items"]) == 1
+    assert r2["draft"]["items"] == r1["draft"]["items"]
+    assert r1["published"] is None
+    assert r1["courses"] == [{"id": "7", "name": "Sci"}]
+    assert store.load_draft(str(tmp_path), D)["items"][0]["id"] == "class:7:10:00 AM"
+
+
+@patch("app.canvas_client")
+def test_review_draft_survives_canvas_failure(mock_client, client):
+    mock_client.get_active_courses.side_effect = RuntimeError("401 token expired")
+    _login(client)
+    with patch("app.build_day", side_effect=RuntimeError("401 token expired")):
+        resp = client.get(f"/api/review?date={D}")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["draft"]["items"] == []
+    assert "token expired" in body["draft"]["error"]
+    assert body["courses"] == []
+
+
+@patch("app.canvas_client")
+def test_add_item_logs_miss_with_homepage(mock_client, client, tmp_path):
+    mock_client.get_active_courses.return_value = [{"id": 7, "name": "Sci"}]
+    mock_client.get_zoom_url.return_value = "https://z/7"
+    mock_client.get_front_page.return_value = {"title": "W01 Home", "body": "<div id='tab3'>x</div>"}
+    _login(client)
+    with patch("app.build_day", return_value=_day()):
+        resp = client.post("/api/review/items", json={
+            "date": D, "kind": "class", "course_id": "7", "label": "Sci live", "time": "1:00 PM"})
+    assert resp.status_code == 201
+    item = resp.get_json()
+    assert item["zoom_url"] == "https://z/7"
+    assert item["source"] == "manual"
+    assert item["id"].startswith("manual:")
+    assert item["course_name"] == "Sci"
+    assert store.load_draft(str(tmp_path), D)["items"][-1]["id"] == item["id"]
+    misses = _misses(tmp_path)
+    assert len(misses) == 1
+    assert misses[0]["type"] == "missing"
+    assert misses[0]["homepage_title"] == "W01 Home"
+
+
+@patch("app.canvas_client")
+def test_add_item_requires_label(mock_client, client):
+    _login(client)
+    with patch("app.build_day", return_value=_day()):
+        resp = client.post("/api/review/items", json={"date": D, "kind": "task", "course_id": "7", "label": " "})
+    assert resp.status_code == 400
+
+
+@patch("app.canvas_client")
+def test_edit_item(mock_client, client, tmp_path):
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        client.get(f"/api/review?date={D}")
+    resp = client.patch("/api/review/items/class:7:10:00 AM", json={"date": D, "time": "10:30 AM"})
+    assert resp.status_code == 200
+    assert store.load_draft(str(tmp_path), D)["items"][0]["time"] == "10:30 AM"
+    assert client.patch("/api/review/items/nope", json={"date": D, "label": "x"}).status_code == 404
+
+
+@patch("app.canvas_client")
+def test_delete_canvas_item_logs_extra_manual_does_not(mock_client, client, tmp_path):
+    mock_client.get_front_page.return_value = None
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        client.get(f"/api/review?date={D}")
+        manual = client.post("/api/review/items", json={"date": D, "kind": "task", "course_id": "7",
+                                                       "label": "Read ch 2"}).get_json()
+    assert client.delete(f"/api/review/items/class:7:10:00 AM?date={D}").status_code == 200
+    assert client.delete(f"/api/review/items/{manual['id']}?date={D}").status_code == 200
+    types = [m["type"] for m in _misses(tmp_path)]
+    assert types == ["missing", "extra"]
+    assert store.load_draft(str(tmp_path), D)["items"] == []
+
+
+@patch("app.canvas_client")
+def test_rebuild_keeps_manual_items(mock_client, client, tmp_path):
+    mock_client.get_front_page.return_value = None
+    _login(client)
+    with patch("app.build_day", return_value=_day()):
+        client.get(f"/api/review?date={D}")
+        client.post("/api/review/items", json={"date": D, "kind": "task", "course_id": "7", "label": "Extra"})
+    with patch("app.build_day", return_value=ONE_CLASS):
+        assert client.post(f"/api/review/rebuild?date={D}").status_code == 200
+    labels = [i["label"] for i in store.load_draft(str(tmp_path), D)["items"]]
+    assert labels == ["Sci — Live Class", "Extra"]
+
+
+@patch("app.canvas_client")
+def test_publish_copies_draft_items(mock_client, client, tmp_path):
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        client.get(f"/api/review?date={D}")
+    assert client.post("/api/review/publish", json={"date": D}).status_code == 200
+    pub = store.load_published(str(tmp_path), D)
+    assert [i["id"] for i in pub["items"]] == ["class:7:10:00 AM"]

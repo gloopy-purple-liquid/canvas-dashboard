@@ -71,3 +71,25 @@ def day_to_items(day):
             submittable=True, content_id=a.get("id"),
         ))
     return classes + tasks
+
+
+def _local_tz():
+    import os
+    from zoneinfo import ZoneInfo
+    return ZoneInfo(os.getenv("TZ_NAME", "America/Los_Angeles"))
+
+
+def local_now():
+    return datetime.now(_local_tz())
+
+
+def local_today():
+    return local_now().date().isoformat()
+
+
+def local_tzoffset(date_str):
+    """Minutes, UTC minus local (JS getTimezoneOffset convention; positive in the US)."""
+    from datetime import date
+    d = date.fromisoformat(date_str)
+    off = datetime(d.year, d.month, d.day, 12, tzinfo=_local_tz()).utcoffset()
+    return int(-off.total_seconds() // 60)

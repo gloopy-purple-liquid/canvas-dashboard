@@ -86,6 +86,12 @@ def _save_ignore(data):
         json.dump(data, f, indent=2)
 
 app = Flask(__name__)
+app.secret_key = os.getenv("SECRET_KEY") or os.urandom(32)
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=180)
+
+from review import review_bp  # noqa: E402
+
+app.register_blueprint(review_bp)
 
 canvas_client = CanvasClient(
     os.getenv("CANVAS_BASE_URL", ""),

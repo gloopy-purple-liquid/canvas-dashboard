@@ -1,0 +1,180 @@
+"""Parent review: build a draft day from Canvas, let a parent fix it, publish it."""
+import functools
+import os
+import threading
+import uuid
+from datetime import datetime, timezone
+
+from flask import Blueprint, jsonify, redirect, request, session
+
+import store
+from day_items import _short_course_name, day_to_items, local_today, local_tzoffset
+
+review_bp = Blueprint("review", __name__)
+_lock = threading.Lock()
+
+
+def _app():
+    import app as app_module  # late import: app imports this module
+    return app_module
+
+
+def _is_parent():
+    return bool(session.get("parent")) or not os.getenv("REVIEW_PIN")
+
+
+def parent_required(view):
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        if _is_parent():
+            return view(*args, **kwargs)
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "parent login required"}), 401
+        return redirect("/review/login")
+    return wrapper
+
+
+def _build_draft(date):
+    try:
+        day = _app().build_day(date, local_tzoffset(date))
+        return {"items": day_to_items(day), "error": None, "built_at": _now()}
+    except Exception as exc:
+        return {"items": [], "error": str(exc), "built_at": _now()}
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def get_or_build_draft(date):
+    with _lock:
+        draft = store.load_draft(store.data_dir(), date)
+        if draft is None:
+            draft = _build_draft(date)
+            store.save_draft(store.data_dir(), date, draft)
+        return draft
+
+
+def _courses():
+    try:
+        return [{"id": str(c["id"]), "name": _short_course_name(c["name"])}
+                for c in _app().canvas_client.get_active_courses() if c.get("name")]
+    except Exception:
+        return []
+
+
+def _date_arg(body=None):
+    return (body or {}).get("date") or request.args.get("date") or local_today()
+
+
+@review_bp.route("/review/login", methods=["POST"])
+def login():
+    pin = os.getenv("REVIEW_PIN")
+    if pin and request.form.get("pin", "") == pin:
+        session["parent"] = True
+        session.permanent = True
+        return redirect("/review")
+    return "Wrong PIN", 401
+
+
+@review_bp.route("/api/review")
+@parent_required
+def api_review():
+    date = _date_arg()
+    draft = get_or_build_draft(date)
+    return jsonify({"date": date, "draft": draft,
+                    "published": store.load_published(store.data_dir(), date),
+                    "courses": _courses()})
+
+
+@review_bp.route("/api/review/items", methods=["POST"])
+@parent_required
+def api_add_item():
+    body = request.get_json() or {}
+    date, kind = _date_arg(body), body.get("kind")
+    label = (body.get("label") or "").strip()
+    if kind not in ("class", "task") or not label:
+        return jsonify({"error": "kind (class|task) and label are required"}), 400
+    cid = str(body["course_id"]) if body.get("course_id") else None
+    client = _app().canvas_client
+    course_name = next((c["name"] for c in _courses() if c["id"] == cid), "")
+    zoom = None
+    if kind == "class" and cid:
+        try:
+            zoom = client.get_zoom_url(cid)
+        except Exception:
+            zoom = None
+    item = {"id": "manual:" + uuid.uuid4().hex[:8], "kind": kind, "course_id": cid,
+            "course_name": course_name, "label": label, "time": (body.get("time") or "").strip() or None,
+            "zoom_url": zoom, "url": None, "optional": False, "submittable": False,
+            "content_id": None, "done_canvas": False, "source": "manual"}
+    get_or_build_draft(date)
+    with _lock:
+        draft = store.load_draft(store.data_dir(), date)
+        draft["items"].append(item)
+        store.save_draft(store.data_dir(), date, draft)
+    homepage = None
+    if cid:
+        try:
+            homepage = client.get_front_page(cid)
+        except Exception:
+            homepage = None
+    store.log_miss(store.data_dir(), {
+        "type": "missing", "date": date, "kind": kind, "course_id": cid, "course_name": course_name,
+        "label": label, "time": item["time"],
+        "homepage_title": (homepage or {}).get("title"), "homepage_body": (homepage or {}).get("body")})
+    return jsonify(item), 201
+
+
+@review_bp.route("/api/review/items/<path:item_id>", methods=["PATCH"])
+@parent_required
+def api_edit_item(item_id):
+    body = request.get_json() or {}
+    date = _date_arg(body)
+    with _lock:
+        draft = store.load_draft(store.data_dir(), date) or {"items": []}
+        item = next((i for i in draft["items"] if i["id"] == item_id), None)
+        if item is None:
+            return jsonify({"error": "not found"}), 404
+        for key in ("label", "time", "course_id"):
+            if key in body:
+                item[key] = body[key]
+        store.save_draft(store.data_dir(), date, draft)
+    return jsonify(item)
+
+
+@review_bp.route("/api/review/items/<path:item_id>", methods=["DELETE"])
+@parent_required
+def api_delete_item(item_id):
+    date = _date_arg()
+    with _lock:
+        draft = store.load_draft(store.data_dir(), date) or {"items": []}
+        item = next((i for i in draft["items"] if i["id"] == item_id), None)
+        if item is None:
+            return jsonify({"error": "not found"}), 404
+        draft["items"].remove(item)
+        store.save_draft(store.data_dir(), date, draft)
+    if item.get("source") == "canvas":
+        store.log_miss(store.data_dir(), {"type": "extra", **item, "date": date})
+    return jsonify({"ok": True})
+
+
+@review_bp.route("/api/review/rebuild", methods=["POST"])
+@parent_required
+def api_rebuild():
+    date = _date_arg()
+    fresh = _build_draft(date)
+    with _lock:
+        old = store.load_draft(store.data_dir(), date) or {"items": []}
+        fresh["items"] += [i for i in old["items"] if i.get("source") == "manual"]
+        store.save_draft(store.data_dir(), date, fresh)
+    return jsonify(fresh)
+
+
+@review_bp.route("/api/review/publish", methods=["POST"])
+@parent_required
+def api_publish():
+    date = _date_arg(request.get_json() or {})
+    draft = get_or_build_draft(date)
+    store.publish(store.data_dir(), date, draft["items"], by=request.remote_addr or "parent")
+    return jsonify(store.load_published(store.data_dir(), date))
