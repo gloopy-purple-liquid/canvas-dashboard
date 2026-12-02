@@ -68,7 +68,7 @@ def day_to_items(day):
         tasks.append(_item(
             id=f"asg:{a['id']}", course_id=a.get("course_id"),
             course_name=_short_course_name(a.get("course_name", "")), label=a.get("title", ""),
-            submittable=True, content_id=a.get("id"),
+            submittable=True, content_id=a.get("id"), late=bool(a.get("late")),
         ))
     return classes + tasks
 

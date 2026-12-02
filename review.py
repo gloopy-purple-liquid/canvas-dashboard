@@ -37,9 +37,34 @@ def parent_required(view):
     return wrapper
 
 
+def _missing_ids():
+    try:
+        return {str(a.get("id")) for a in _app().canvas_client.get_missing_assignments()}
+    except Exception:
+        return set()
+
+
+def _only_open_past_due(day):
+    """Keep past-due assignments only if Canvas still lists them as missing (submitted ones drop off)."""
+    start = day.get("today_start_utc") or ""
+    if not start:
+        return day
+    missing = None
+    kept = []
+    for a in day.get("assignments", []):
+        if a.get("due_at") and a["due_at"] < start:
+            if missing is None:
+                missing = _missing_ids()
+            if str(a["id"]) not in missing:
+                continue
+            a = {**a, "title": f"Catch-up: {a.get('title', '')}", "late": True}
+        kept.append(a)
+    return {**day, "assignments": kept}
+
+
 def _build_draft(date):
     try:
-        day = _app().build_day(date, local_tzoffset(date))
+        day = _only_open_past_due(_app().build_day(date, local_tzoffset(date)))
         return {"items": day_to_items(day), "error": None, "built_at": _now()}
     except Exception as exc:
         return {"items": [], "error": str(exc), "built_at": _now()}

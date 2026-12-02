@@ -233,3 +233,38 @@ def test_error_draft_retried_later_keeping_manual_items(mock_client, client, tmp
         body = client.get(f"/api/review?date={D}").get_json()
     assert body["draft"]["error"] is None
     assert [i["label"] for i in body["draft"]["items"]] == ["Sci — Live Class", "Mine"]
+
+
+def _asg(aid, due):
+    return {"id": aid, "course_id": "7", "title": f"A{aid}", "course_name": "Sci",
+            "due_at": due, "points_possible": 1}
+
+
+@patch("app.canvas_client")
+def test_draft_drops_past_due_unless_missing(mock_client, client):
+    day = _day()
+    day["today_start_utc"] = "2026-12-02T08:00:00Z"
+    day["assignments"] = [_asg("1", "2026-11-25T07:59:00Z"),   # past due, submitted
+                          _asg("2", "2026-11-26T07:59:00Z"),   # past due, missing
+                          _asg("3", "2026-12-03T07:59:00Z"),   # due today
+                          _asg("4", None)]                      # no due date
+    mock_client.get_missing_assignments.return_value = [{"id": 2, "course_id": 7, "name": "A2"}]
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
+    assert [i["id"] for i in items] == ["asg:2", "asg:3", "asg:4"]
+    assert items[0]["label"] == "Catch-up: A2" and items[0]["late"] is True
+    assert items[1]["label"] == "A3" and not items[1].get("late")
+
+
+@patch("app.canvas_client")
+def test_draft_drops_past_due_when_missing_lookup_fails(mock_client, client):
+    day = _day()
+    day["today_start_utc"] = "2026-12-02T08:00:00Z"
+    day["assignments"] = [_asg("1", "2026-11-25T07:59:00Z"), _asg("3", "2026-12-03T07:59:00Z")]
+    mock_client.get_missing_assignments.side_effect = RuntimeError("boom")
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        draft = client.get(f"/api/review?date={D}").get_json()["draft"]
+    assert [i["id"] for i in draft["items"]] == ["asg:3"]
+    assert draft["error"] is None
