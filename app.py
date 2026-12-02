@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 
 from canvas_client import CanvasClient, parse_week_range, parse_homepage_day, enrich_tasks
+from day_items import _short_course_name, _time_sort_key  # noqa: F401 (re-exported for tests)
 
 load_dotenv()
 
@@ -29,34 +30,6 @@ def _save_schedule_config(entries):
     os.makedirs(os.path.dirname(SCHEDULE_CONFIG_FILE), exist_ok=True)
     with open(SCHEDULE_CONFIG_FILE, "w") as f:
         json.dump(entries, f, indent=2)
-
-
-def _time_sort_key(time_str):
-    try:
-        t = datetime.strptime(time_str, "%I:%M %p")
-        return t.hour * 60 + t.minute
-    except ValueError:
-        return float("inf")
-
-
-def _short_course_name(name):
-    # Course names carry a section/term code before a "(A-E)" grade-band marker,
-    # e.g. "Humanities 6 Q1-Q1-1(A-E) 5-6(B,D)-Smith". Strip everything from the
-    # code onward. The code is sometimes space-separated ("6 Q1-Q1-1"), sometimes
-    # glued to the name with a hyphen ("Study Hall-26-27-1", "ADVISORY-Q1-1").
-    name = (name or "").strip()
-    marker = re.search(r"\([A-Za-z]-[A-Za-z]\)", name)
-    if not marker:
-        return name
-    head = name[: marker.start()].rstrip()
-    sp = head.rfind(" ")
-    token = head[sp + 1:]
-    if re.match(r"(Q\d|S\d|A-|A\d|\d)", token):
-        cut = sp + 1  # the whole trailing token is the code
-    else:
-        hyphen = re.search(r"-(?=\d|Q\d|S\d)", token)  # code glued via hyphen
-        cut = (sp + 1 + hyphen.start()) if hyphen else len(head)
-    return head[:cut].strip() or name
 
 
 def _course_homepage(cid, weekday, ref_date):
@@ -130,117 +103,122 @@ def api_day():
     date_str = request.args.get("date", date_module.today().isoformat())
     tzoffset = int(request.args.get("tzoffset", 0))
     try:
-        courses = [c for c in canvas_client.get_active_courses() if c.get("name")]
-        course_ids = [str(c["id"]) for c in courses]
-        course_map = {str(c["id"]): c["name"] for c in courses}
-
-        tz = timezone(timedelta(minutes=-tzoffset))
-        d = date_module.fromisoformat(date_str)
-        weekday = d.weekday()
-        today_start_utc = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        today_end_utc = (datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=tz).astimezone(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        ignore = _load_ignore()
-        ignored_aids = set(ignore.get("assignment_ids", []))
-        ignored_cids = set(ignore.get("course_ids", []))
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            assignments_fut = pool.submit(canvas_client.get_assignments_due, date_str, course_ids, tzoffset=tzoffset)
-            homepage_futs = {cid: pool.submit(_course_homepage, cid, weekday, d) for cid in course_ids}
-            raw_assignments = assignments_fut.result()
-            homepages = {cid: fut.result() for cid, fut in homepage_futs.items()}
-
-        # assignments (unchanged logic)
-        seen_ids = set()
-        assignments = []
-        for a in raw_assignments:
-            if a["id"] in ignored_aids or a["course_id"] in ignored_cids:
-                continue
-            if a["id"] in seen_ids:
-                continue
-            seen_ids.add(a["id"])
-            due = a["due_at"] or ""
-            if due <= today_end_utc:
-                assignments.append({
-                    "id": a["id"],
-                    "course_id": a["course_id"],
-                    "title": a["title"],
-                    "course_name": course_map.get(a["course_id"], ""),
-                    "due_at": a["due_at"],
-                    "points_possible": a["points_possible"],
-                })
-        assignments.sort(key=lambda a: a["due_at"] or "")
-
-        # homepage availability (all courses share the same real-world week)
-        range_results = [r for r in homepages.values() if r and r["range_found"]]
-        homepage_available = (not range_results) or any(r["in_range"] for r in range_results)
-
-        # schedule + tasks from homepages
-        schedule = []
-        tasks = []
-        for cid in course_ids:
-            if cid in ignored_cids:
-                continue
-            r = homepages.get(cid)
-            if not r or not r["in_range"]:
-                continue
-            if r["live_class"]:
-                short = _short_course_name(course_map.get(cid, ""))
-                schedule.append({
-                    "time": r["live_class"]["time"],
-                    "title": f'{short} — Live Class',
-                    "zoom_url": r["zoom_url"],
-                    "course_id": cid,
-                    "course_name": short,
-                })
-            if r["tasks"]:
-                tasks.append({
-                    "course_id": cid,
-                    "course_name": course_map.get(cid, ""),
-                    "items": r["tasks"],
-                })
-
-        # drop tasks that are assignments already shown in the Assignments
-        # section (avoid the same deliverable appearing in both places)
-        shown_aids = {a["id"] for a in assignments}
-        for block in tasks:
-            block["items"] = [
-                it for it in block["items"]
-                if not (it.get("content_id") and it["content_id"] in shown_aids)
-            ]
-        tasks = [b for b in tasks if b["items"]]
-
-        # resolve submission status for submittable tasks
-        pairs = [(it, block["course_id"]) for block in tasks for it in block["items"]
-                 if it["submittable"] and it["content_id"]]
-        if pairs:
-            canvas_client._resolve_student_id()
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                list(pool.map(lambda p: _resolve_task_status(p[0], p[1]), pairs))
-
-        # manual schedule config entries
-        day_abbr = d.strftime("%a")
-        for entry in _load_schedule_config():
-            if day_abbr in entry.get("days", []):
-                schedule.append({
-                    "time": entry.get("time", ""),
-                    "title": entry.get("title", ""),
-                    "zoom_url": entry.get("zoom_url") or None,
-                    "manual": True,
-                    "manual_id": entry.get("id", ""),
-                })
-        schedule.sort(key=lambda e: _time_sort_key(e.get("time", "")))
-
-        return jsonify({
-            "date": date_str,
-            "homepage_available": homepage_available,
-            "schedule": schedule,
-            "tasks": tasks,
-            "assignments": assignments,
-            "today_start_utc": today_start_utc,
-        })
+        return jsonify(build_day(date_str, tzoffset))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
+
+
+def build_day(date_str, tzoffset):
+    """Assemble the day (schedule, homepage tasks, assignments) from Canvas. Raises on failure."""
+    courses = [c for c in canvas_client.get_active_courses() if c.get("name")]
+    course_ids = [str(c["id"]) for c in courses]
+    course_map = {str(c["id"]): c["name"] for c in courses}
+
+    tz = timezone(timedelta(minutes=-tzoffset))
+    d = date_module.fromisoformat(date_str)
+    weekday = d.weekday()
+    today_start_utc = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today_end_utc = (datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=tz).astimezone(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    ignore = _load_ignore()
+    ignored_aids = set(ignore.get("assignment_ids", []))
+    ignored_cids = set(ignore.get("course_ids", []))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assignments_fut = pool.submit(canvas_client.get_assignments_due, date_str, course_ids, tzoffset=tzoffset)
+        homepage_futs = {cid: pool.submit(_course_homepage, cid, weekday, d) for cid in course_ids}
+        raw_assignments = assignments_fut.result()
+        homepages = {cid: fut.result() for cid, fut in homepage_futs.items()}
+
+    # assignments (unchanged logic)
+    seen_ids = set()
+    assignments = []
+    for a in raw_assignments:
+        if a["id"] in ignored_aids or a["course_id"] in ignored_cids:
+            continue
+        if a["id"] in seen_ids:
+            continue
+        seen_ids.add(a["id"])
+        due = a["due_at"] or ""
+        if due <= today_end_utc:
+            assignments.append({
+                "id": a["id"],
+                "course_id": a["course_id"],
+                "title": a["title"],
+                "course_name": course_map.get(a["course_id"], ""),
+                "due_at": a["due_at"],
+                "points_possible": a["points_possible"],
+            })
+    assignments.sort(key=lambda a: a["due_at"] or "")
+
+    # homepage availability (all courses share the same real-world week)
+    range_results = [r for r in homepages.values() if r and r["range_found"]]
+    homepage_available = (not range_results) or any(r["in_range"] for r in range_results)
+
+    # schedule + tasks from homepages
+    schedule = []
+    tasks = []
+    for cid in course_ids:
+        if cid in ignored_cids:
+            continue
+        r = homepages.get(cid)
+        if not r or not r["in_range"]:
+            continue
+        if r["live_class"]:
+            short = _short_course_name(course_map.get(cid, ""))
+            schedule.append({
+                "time": r["live_class"]["time"],
+                "title": f'{short} — Live Class',
+                "zoom_url": r["zoom_url"],
+                "course_id": cid,
+                "course_name": short,
+            })
+        if r["tasks"]:
+            tasks.append({
+                "course_id": cid,
+                "course_name": course_map.get(cid, ""),
+                "items": r["tasks"],
+            })
+
+    # drop tasks that are assignments already shown in the Assignments
+    # section (avoid the same deliverable appearing in both places)
+    shown_aids = {a["id"] for a in assignments}
+    for block in tasks:
+        block["items"] = [
+            it for it in block["items"]
+            if not (it.get("content_id") and it["content_id"] in shown_aids)
+        ]
+    tasks = [b for b in tasks if b["items"]]
+
+    # resolve submission status for submittable tasks
+    pairs = [(it, block["course_id"]) for block in tasks for it in block["items"]
+             if it["submittable"] and it["content_id"]]
+    if pairs:
+        canvas_client._resolve_student_id()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda p: _resolve_task_status(p[0], p[1]), pairs))
+
+    # manual schedule config entries
+    day_abbr = d.strftime("%a")
+    for entry in _load_schedule_config():
+        if day_abbr in entry.get("days", []):
+            schedule.append({
+                "time": entry.get("time", ""),
+                "title": entry.get("title", ""),
+                "zoom_url": entry.get("zoom_url") or None,
+                "manual": True,
+                "manual_id": entry.get("id", ""),
+            })
+    schedule.sort(key=lambda e: _time_sort_key(e.get("time", "")))
+
+    return {
+        "date": date_str,
+        "homepage_available": homepage_available,
+        "schedule": schedule,
+        "tasks": tasks,
+        "assignments": assignments,
+        "today_start_utc": today_start_utc,
+    }
 
 
 @app.route("/api/submissions", methods=["POST"])
