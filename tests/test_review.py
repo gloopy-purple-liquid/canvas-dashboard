@@ -309,3 +309,15 @@ def test_draft_drops_homepage_tasks_that_duplicate_assignments(mock_client, clie
     assert [i["id"] for i in items if i["id"].startswith("task:")] == [
         next(i["id"] for i in items if i["label"] == "Independent Reading")]
     assert [i["id"] for i in items if i["id"].startswith("asg:")] == ["asg:1", "asg:2", "asg:3", "asg:4"]
+
+
+@patch("app.canvas_client")
+def test_draft_skips_live_classes_for_ignored_class_courses(mock_client, client):
+    day = _day(schedule=[{"time": None, "title": "AI — Live Class", "course_id": "12", "course_name": "AI"},
+                         {"time": "10:00 AM", "title": "Sci — Live Class", "course_id": "7", "course_name": "Sci"}])
+    day["assignments"] = [_asg("1", None) | {"course_id": "12"}]
+    _login(client)
+    with patch("app.build_day", return_value=day), \
+         patch("app._load_ignore", return_value={"class_course_ids": ["12"]}):
+        items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
+    assert [i["id"] for i in items] == ["class:7:10:00 AM", "asg:1"]

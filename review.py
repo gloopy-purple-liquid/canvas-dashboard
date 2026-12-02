@@ -77,9 +77,14 @@ def _trim_day(day):
 
 
 def _drop_ignored_titles(items):
-    """ignore.json "title_patterns": case-insensitive substrings for recurring items to skip."""
-    patterns = [p.lower() for p in _app()._load_ignore().get("title_patterns", []) if p.strip()]
-    return [i for i in items if not any(p in (i.get("label") or "").lower() for p in patterns)]
+    """ignore.json "title_patterns": case-insensitive substrings for recurring items to skip;
+    "class_course_ids": courses whose live class is skipped (their work still shows)."""
+    ignore = _app()._load_ignore()
+    patterns = [p.lower() for p in ignore.get("title_patterns", []) if p.strip()]
+    no_class = {str(c) for c in ignore.get("class_course_ids", [])}
+    return [i for i in items
+            if not any(p in (i.get("label") or "").lower() for p in patterns)
+            and not (i.get("kind") == "class" and str(i.get("course_id")) in no_class)]
 
 
 def _build_draft(date):
