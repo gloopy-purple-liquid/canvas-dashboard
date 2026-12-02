@@ -5,3 +5,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .superpowers/
+settings.json
+misses.jsonl
+schedule_config.json
+drafts/
+published/
+checks/
+sent/

@@ -2,9 +2,11 @@
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+import threading
+from datetime import date as date_cls, datetime, timezone
 
 _DEFAULT_SETTINGS = {"student_name": "", "pet_name": ""}
+_write_lock = threading.RLock()
 
 
 def data_dir():
@@ -37,6 +39,9 @@ def _read_json(path, default):
 
 
 def _dated(d, kind, date):
+    # Only real ISO dates ever become file names (blocks "../" tricks via ?date=).
+    if not isinstance(date, str) or date_cls.fromisoformat(date).isoformat() != date:
+        raise ValueError(f"not an ISO date: {date!r}")
     return os.path.join(d, kind, f"{date}.json")
 
 
@@ -63,9 +68,10 @@ def load_checks(d, date):
 
 
 def set_check(d, date, item_id, done):
-    checks = load_checks(d, date)
-    (checks.add if done else checks.discard)(item_id)
-    _atomic_write_json(_dated(d, "checks", date), sorted(checks))
+    with _write_lock:
+        checks = load_checks(d, date)
+        (checks.add if done else checks.discard)(item_id)
+        _atomic_write_json(_dated(d, "checks", date), sorted(checks))
 
 
 def log_miss(d, entry):
@@ -80,9 +86,10 @@ def load_sent(d, date):
 
 
 def mark_sent(d, date, key):
-    sent = load_sent(d, date)
-    sent.add(key)
-    _atomic_write_json(_dated(d, "sent", date), sorted(sent))
+    with _write_lock:
+        sent = load_sent(d, date)
+        sent.add(key)
+        _atomic_write_json(_dated(d, "sent", date), sorted(sent))
 
 
 def load_settings(d):

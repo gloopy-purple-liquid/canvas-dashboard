@@ -6,12 +6,11 @@ import time
 from datetime import datetime
 
 import store
-from day_items import local_now
+from day_items import local_now, normalize_time
 from notify import ha_notify
 from review import get_or_build_draft
 
 log = logging.getLogger(__name__)
-_TIME_FORMATS = ("%I:%M %p", "%I:%M%p", "%I %p", "%I%p")
 
 
 def _hhmm(name, default):
@@ -24,13 +23,11 @@ def _services(name):
 
 
 def parse_class_time(time_str, on_date):
-    for fmt in _TIME_FORMATS:
-        try:
-            t = datetime.strptime((time_str or "").strip().upper(), fmt)
-            return on_date.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
-        except ValueError:
-            continue
-    return None
+    try:
+        t = datetime.strptime(normalize_time(time_str) or "", "%I:%M %p")
+    except ValueError:
+        return None
+    return on_date.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
 
 
 def due_notifications(now, data_dir):
@@ -45,10 +42,15 @@ def due_notifications(now, data_dir):
 
     if minutes >= _hhmm("DRAFT_TIME", "06:30") and published is None:
         draft = get_or_build_draft(date)
-        if draft["items"]:
+        if draft["items"] or draft.get("error"):
             for svc in _services("HA_PARENT_NOTIFY"):
-                due.append((f"draft_ready:{svc}", svc, "Today's list",
-                            "Today's list is ready to check", f"{public}/review"))
+                if draft.get("error"):
+                    due.append((f"draft_error:{svc}", svc, "Today's list",
+                                "Couldn't read Canvas. Open the check screen to add today's items by hand.",
+                                f"{public}/review"))
+                else:
+                    due.append((f"draft_ready:{svc}", svc, "Today's list",
+                                "Today's list is ready to check", f"{public}/review"))
                 if minutes >= _hhmm("CHECK_DEADLINE", "08:30"):
                     due.append((f"deadline:{svc}", svc, "Today's list",
                                 "Not sent yet. Student sees 'list on its way'.", f"{public}/review"))

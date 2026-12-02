@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 
 from datetime import date as date_cls
 
-from flask import Blueprint, jsonify, redirect, render_template, request, session
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, session
 
 import store
-from day_items import _short_course_name, day_to_items, local_today, local_tzoffset
+from day_items import (_short_course_name, day_to_items, is_iso_date, local_today, local_tzoffset,
+                       normalize_time, sort_items)
 
 review_bp = Blueprint("review", __name__)
 _lock = threading.Lock()
@@ -48,11 +49,30 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+ERROR_RETRY_SECONDS = 600
+
+
+def _merge_manual(fresh, old):
+    fresh["items"] = sort_items(fresh["items"] + [i for i in (old or {}).get("items", [])
+                                                  if i.get("source") == "manual"])
+    return fresh
+
+
+def _stale_error(draft):
+    if not draft.get("error"):
+        return False
+    try:
+        built = datetime.fromisoformat(draft.get("built_at") or "")
+    except ValueError:
+        return True
+    return (datetime.now(timezone.utc) - built).total_seconds() > ERROR_RETRY_SECONDS
+
+
 def get_or_build_draft(date):
     with _lock:
         draft = store.load_draft(store.data_dir(), date)
-        if draft is None:
-            draft = _build_draft(date)
+        if draft is None or _stale_error(draft):
+            draft = _merge_manual(_build_draft(date), draft)
             store.save_draft(store.data_dir(), date, draft)
         return draft
 
@@ -66,7 +86,10 @@ def _courses():
 
 
 def _date_arg(body=None):
-    return (body or {}).get("date") or request.args.get("date") or local_today()
+    value = (body or {}).get("date") or request.args.get("date") or local_today()
+    if not is_iso_date(value):
+        abort(400, description="date must be YYYY-MM-DD")
+    return value
 
 
 @review_bp.route("/review/login", methods=["GET"])
@@ -136,13 +159,13 @@ def api_add_item():
         except Exception:
             zoom = None
     item = {"id": "manual:" + uuid.uuid4().hex[:8], "kind": kind, "course_id": cid,
-            "course_name": course_name, "label": label, "time": (body.get("time") or "").strip() or None,
+            "course_name": course_name, "label": label, "time": normalize_time(body.get("time")) if kind == "class" else None,
             "zoom_url": zoom, "url": None, "optional": False, "submittable": False,
             "content_id": None, "done_canvas": False, "source": "manual"}
     get_or_build_draft(date)
     with _lock:
         draft = store.load_draft(store.data_dir(), date)
-        draft["items"].append(item)
+        draft["items"] = sort_items(draft["items"] + [item])
         store.save_draft(store.data_dir(), date, draft)
     homepage = None
     if cid:
@@ -167,9 +190,13 @@ def api_edit_item(item_id):
         item = next((i for i in draft["items"] if i["id"] == item_id), None)
         if item is None:
             return jsonify({"error": "not found"}), 404
-        for key in ("label", "time", "course_id"):
-            if key in body:
-                item[key] = body[key]
+        if "label" in body:
+            item["label"] = str(body["label"]).strip() or item["label"]
+        if "time" in body:
+            item["time"] = normalize_time(body["time"])
+        if "course_id" in body:
+            item["course_id"] = str(body["course_id"]) if body["course_id"] else None
+        draft["items"] = sort_items(draft["items"])
         store.save_draft(store.data_dir(), date, draft)
     return jsonify(item)
 
@@ -196,8 +223,7 @@ def api_rebuild():
     date = _date_arg()
     fresh = _build_draft(date)
     with _lock:
-        old = store.load_draft(store.data_dir(), date) or {"items": []}
-        fresh["items"] += [i for i in old["items"] if i.get("source") == "manual"]
+        fresh = _merge_manual(fresh, store.load_draft(store.data_dir(), date))
         store.save_draft(store.data_dir(), date, fresh)
     return jsonify(fresh)
 

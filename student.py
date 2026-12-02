@@ -3,10 +3,10 @@ import threading
 import time
 from datetime import date as date_cls
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, abort, jsonify, render_template, request
 
 import store
-from day_items import local_today
+from day_items import is_iso_date, local_today
 
 student_bp = Blueprint("student", __name__)
 _cache = {}  # date -> (fetched_at, {content_id: submitted})
@@ -43,7 +43,10 @@ def refresh_done_canvas(date, items):
 
 
 def _date_arg(body=None):
-    return (body or {}).get("date") or request.args.get("date") or local_today()
+    value = (body or {}).get("date") or request.args.get("date") or local_today()
+    if not is_iso_date(value):
+        abort(400, description="date must be YYYY-MM-DD")
+    return value
 
 
 @student_bp.route("/")
@@ -59,7 +62,8 @@ def api_today():
     if published is None:
         draft = store.load_draft(d, date)
         weekend = date_cls.fromisoformat(date).weekday() >= 5
-        if (draft is not None and not draft["items"]) or (draft is None and weekend):
+        empty = draft is not None and not draft["items"] and not draft.get("error")
+        if empty or (draft is None and weekend):
             return jsonify({"status": "none"})
         return jsonify({"status": "pending"})
     checks = store.load_checks(d, date)

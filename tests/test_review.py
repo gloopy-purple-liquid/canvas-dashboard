@@ -191,3 +191,45 @@ def test_print_falls_back_to_draft_with_banner(mock_client, client):
         html = client.get(f"/print?date={D}").get_data(as_text=True)
     assert "DRAFT" in html
     assert "Sci — Live Class" in html
+
+
+def test_review_rejects_bad_date(client, tmp_path):
+    _login(client)
+    assert client.get("/api/review?date=../../escaped").status_code == 400
+    assert not (tmp_path.parent.parent / "escaped.json").exists()
+
+
+@patch("app.canvas_client")
+def test_added_classes_sorted_and_time_normalized(mock_client, client, tmp_path):
+    mock_client.get_front_page.return_value = None
+    mock_client.get_zoom_url.return_value = None
+    _login(client)
+    late = _day(schedule=[{"time": "1:00 PM", "title": "Late", "zoom_url": None,
+                           "course_id": "7", "course_name": "Sci"}])
+    with patch("app.build_day", return_value=late):
+        client.get(f"/api/review?date={D}")
+        added = client.post("/api/review/items", json={"date": D, "kind": "class", "course_id": "8",
+                                                       "label": "Early", "time": "9am"}).get_json()
+    assert added["time"] == "9:00 AM"
+    labels = [i["label"] for i in store.load_draft(str(tmp_path), D)["items"]]
+    assert labels == ["Early", "Late"]
+    client.patch(f"/api/review/items/{added['id']}", json={"date": D, "time": "2:30pm"})
+    items = store.load_draft(str(tmp_path), D)["items"]
+    assert [i["label"] for i in items] == ["Late", "Early"]
+    assert items[1]["time"] == "2:30 PM"
+
+
+@patch("app.canvas_client")
+def test_error_draft_retried_later_keeping_manual_items(mock_client, client, tmp_path):
+    mock_client.get_front_page.return_value = None
+    _login(client)
+    with patch("app.build_day", side_effect=RuntimeError("401")):
+        client.get(f"/api/review?date={D}")
+        client.post("/api/review/items", json={"date": D, "kind": "task", "course_id": "7", "label": "Mine"})
+    d = store.load_draft(str(tmp_path), D)
+    d["built_at"] = "2000-01-01T00:00:00+00:00"  # long ago
+    store.save_draft(str(tmp_path), D, d)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        body = client.get(f"/api/review?date={D}").get_json()
+    assert body["draft"]["error"] is None
+    assert [i["label"] for i in body["draft"]["items"]] == ["Sci — Live Class", "Mine"]

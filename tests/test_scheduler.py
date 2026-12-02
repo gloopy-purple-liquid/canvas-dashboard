@@ -134,3 +134,11 @@ def test_tick_marks_sent_only_on_success(env):
          patch("scheduler.ha_notify", side_effect=[True, False]):
         scheduler.tick(at("09:00"), env)
     assert store.load_sent(env, WED) == {"k1"}
+
+
+def test_parents_alerted_when_canvas_failed(env):
+    with patch("scheduler.get_or_build_draft",
+               return_value={"items": [], "error": "401 Unauthorized", "built_at": ""}):
+        due = scheduler.due_notifications(at("06:31"), env)
+    assert keys(due) == ["draft_error:mobile_app_a", "draft_error:mobile_app_b"]
+    assert "Canvas" in due[0][3]

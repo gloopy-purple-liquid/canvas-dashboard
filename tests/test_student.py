@@ -98,3 +98,17 @@ def test_refresh_done_canvas_marks_submitted_and_survives_errors(monkeypatch):
         assert [i["done_canvas"] for i in out] == [True, False]
         student.refresh_done_canvas(WED, items)  # cached: no new calls
         assert cc.get_submission_details.call_count == 2
+
+
+def test_today_pending_when_draft_has_error(ctx):
+    c, d = ctx
+    store.save_draft(d, WED, {"items": [], "error": "401 Unauthorized", "built_at": ""})
+    assert c.get(f"/api/today?date={WED}").get_json() == {"status": "pending"}
+
+
+def test_today_rejects_bad_date(ctx):
+    c, d = ctx
+    store.save_draft(d, SAT, {"items": [_it("a")], "error": None, "built_at": ""})
+    assert c.get("/api/today?date=../drafts/2026-12-05").status_code == 400
+    assert c.post("/api/today/check", json={"date": "../drafts/2026-12-05", "id": "a", "done": True}).status_code == 400
+    assert store.load_draft(d, SAT)["items"][0]["id"] == "a"

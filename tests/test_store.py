@@ -71,3 +71,22 @@ def test_settings_merge_with_defaults(tmp_path):
 def test_data_dir_reads_env_at_call_time(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     assert store.data_dir() == str(tmp_path)
+
+
+def test_dated_paths_refuse_non_dates(tmp_path):
+    import pytest
+    with pytest.raises(ValueError):
+        store.save_draft(str(tmp_path), "../escaped", {"items": []})
+    assert not (tmp_path.parent / "escaped.json").exists()
+
+
+def test_set_check_concurrent_taps_not_lost(tmp_path):
+    import threading
+    d = str(tmp_path)
+    ids = [f"i{n}" for n in range(40)]
+    threads = [threading.Thread(target=store.set_check, args=(d, D, i, True)) for i in ids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.load_checks(d, D) == set(ids)

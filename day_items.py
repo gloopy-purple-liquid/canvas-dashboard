@@ -93,3 +93,43 @@ def local_tzoffset(date_str):
     d = date.fromisoformat(date_str)
     off = datetime(d.year, d.month, d.day, 12, tzinfo=_local_tz()).utcoffset()
     return int(-off.total_seconds() // 60)
+
+
+def is_iso_date(value):
+    from datetime import date
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+_TIME_RE = re.compile(r"^\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m?\.?\s*$|^\s*(\d{1,2}):(\d{2})\s*$", re.I)
+
+
+def normalize_time(value):
+    """'9am', '2:30pm', '14:00', '10:00 AM' -> '9:00 AM' style; anything else -> stripped text or None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    m = _TIME_RE.match(text)
+    if not m:
+        return text or None
+    if m.group(3):
+        h, mins, ampm = int(m.group(1)), int(m.group(2) or 0), m.group(3).upper() + "M"
+        if not (1 <= h <= 12):
+            return text
+    else:
+        h24, mins = int(m.group(4)), int(m.group(5))
+        if h24 > 23:
+            return text
+        ampm = "AM" if h24 < 12 else "PM"
+        h = h24 % 12 or 12
+    if mins > 59:
+        return text
+    return f"{h}:{mins:02d} {ampm}"
+
+
+def sort_items(items):
+    """Classes first, ordered by time (unparseable last); tasks keep their order."""
+    classes = sorted((i for i in items if i.get("kind") == "class"), key=lambda i: _time_sort_key(i.get("time")))
+    return classes + [i for i in items if i.get("kind") != "class"]
