@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Day">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<title>My Day</title>
+<style>
+  :root { --ink:#24303a; --muted:#7a8691; --bg:#eef3f1; --card:#fff; --accent:#3f8f74; --soft:#dcebe5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 20px/1.4 -apple-system, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 640px; margin: 0 auto; padding: 28px 18px 60px; }
+  .hello { font-size: 18px; color: var(--muted); margin: 0; }
+  .finish { font-size: 30px; font-weight: 700; margin: 4px 0 22px; line-height: 1.2; }
+  .finish.done { color: var(--accent); }
+  .bar { height: 10px; background: var(--soft); border-radius: 99px; overflow: hidden; margin: -10px 0 26px; }
+  .bar > div { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
+  h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 26px 4px 8px; }
+  .item { display: flex; align-items: center; gap: 14px; background: var(--card); border-radius: 16px; padding: 16px 18px; margin-bottom: 10px; min-height: 72px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+  .item.tappable { cursor: pointer; user-select: none; }
+  .check { flex: 0 0 34px; height: 34px; border-radius: 50%; border: 3px solid #c7d3cd; display: grid; place-items: center; font-size: 20px; color: #fff; transition: all .2s; }
+  .item.done .check { background: var(--accent); border-color: var(--accent); }
+  .item.done .label { color: var(--muted); text-decoration: line-through; }
+  .item.optional { opacity: .6; }
+  .text { flex: 1; min-width: 0; }
+  .course { font-size: 14px; color: var(--muted); }
+  .time { font-weight: 700; flex: 0 0 auto; min-width: 92px; }
+  .join { flex: 0 0 auto; font-size: 18px; font-weight: 700; background: var(--accent); color: #fff; text-decoration: none; padding: 12px 18px; border-radius: 12px; }
+  .msg { text-align: center; margin-top: 18vh; font-size: 24px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="student-day">
+  <p class="hello" id="hello"></p>
+  <div id="content"><p class="msg">Loading…</p></div>
+</main>
+<script>
+const SETTINGS = {{ settings | tojson }};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let data = null;
+
+function greet() {
+  const h = new Date().getHours();
+  const part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  $("hello").textContent = SETTINGS.student_name ? `${part}, ${SETTINGS.student_name}` : part;
+}
+
+function minutesUntil(timeStr) {
+  const m = /^(\d{1,2}):(\d{2})\s*([AP]M)$/i.exec((timeStr || "").trim());
+  if (!m) return null;
+  let h = +m[1] % 12; if (m[3].toUpperCase() === "PM") h += 12;
+  const t = new Date(); t.setHours(h, +m[2], 0, 0);
+  return (t - new Date()) / 60000;
+}
+
+function render() {
+  greet();
+  if (!data || data.status === "pending") { $("content").innerHTML = '<p class="msg">Your list is on its way.</p>'; return; }
+  if (data.status === "none") { $("content").innerHTML = '<p class="msg">Nothing scheduled today.</p>'; return; }
+  const counted = data.items.filter(i => !i.optional);
+  const doneCount = counted.filter(i => i.done).length;
+  const pct = counted.length ? Math.round(100 * doneCount / counted.length) : 100;
+  const finish = data.remaining === 0
+    ? '<div class="finish done">All done for today 🎉</div>'
+    : `<div class="finish">${data.remaining} thing${data.remaining === 1 ? "" : "s"} left, then you're done</div>`;
+  const classes = data.items.filter(i => i.kind === "class");
+  const tasks = data.items.filter(i => i.kind === "task");
+  $("content").innerHTML = finish + `<div class="bar"><div style="width:${pct}%"></div></div>`
+    + (classes.length ? "<h2>Classes</h2>" + classes.map(classRow).join("") : "")
+    + (tasks.length ? "<h2>To do</h2>" + tasks.map(taskRow).join("") : "");
+}
+
+function classRow(i) {
+  const mins = minutesUntil(i.time);
+  const showJoin = i.zoom_url && mins !== null && mins <= 10 && mins > -60;
+  return `<div class="item class tappable ${i.done ? "done" : ""}" data-id="${esc(i.id)}">
+    <span class="check">${i.done ? "✓" : ""}</span>
+    <span class="time">${esc(i.time || "")}</span>
+    <div class="text"><div class="course">${esc(i.course_name)}</div><div class="label">${esc(i.label)}</div></div>
+    ${showJoin ? `<a class="join" href="${esc(i.zoom_url)}" target="_blank" rel="noopener">Join</a>` : ""}
+  </div>`;
+}
+
+function taskRow(i) {
+  return `<div class="item task tappable ${i.done ? "done" : ""} ${i.optional ? "optional" : ""}" data-id="${esc(i.id)}">
+    <span class="check">${i.done ? "✓" : ""}</span>
+    <div class="text"><div class="course">${esc(i.course_name)}${i.optional ? " · optional" : ""}</div><div class="label">${esc(i.label)}</div></div>
+  </div>`;
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/today");
+    if (r.ok) data = await r.json();
+  } catch (e) { /* keep showing the last good list */ }
+  render();
+}
+
+document.addEventListener("click", async (e) => {
+  if (e.target.closest(".join")) return;
+  const row = e.target.closest(".item.tappable");
+  if (!row || !data) return;
+  const item = data.items.find(i => i.id === row.dataset.id);
+  item.done = !item.done;
+  data.remaining = data.items.filter(i => !i.done && !i.optional).length;
+  render();
+  await fetch("/api/today/check", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date: data.date, id: item.id, done: item.done }) });
+});
+
+load();
+setInterval(load, 120000);
+setInterval(render, 60000);  // Join buttons appear on time
+</script>
+</body>
+</html>

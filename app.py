@@ -91,7 +91,10 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=180)
 
 from review import review_bp  # noqa: E402
 
+from student import student_bp  # noqa: E402
+
 app.register_blueprint(review_bp)
+app.register_blueprint(student_bp)
 
 canvas_client = CanvasClient(
     os.getenv("CANVAS_BASE_URL", ""),
@@ -99,7 +102,7 @@ canvas_client = CanvasClient(
 )
 
 
-@app.route("/")
+@app.route("/dashboard")
 def index():
     return render_template("index.html")
 
