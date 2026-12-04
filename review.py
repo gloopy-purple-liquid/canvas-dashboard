@@ -54,6 +54,21 @@ def _title_key(course_id, title):
     return str(course_id), re.sub(r"[^a-z0-9]+", "", rest)
 
 
+MIN_PREFIX_KEY = 12
+
+
+def _duplicates_assignment(key, asg_keys):
+    """Exact title match, or one title extends the other ("... follow-up - don't forget!")."""
+    if key in asg_keys:
+        return True
+    cid, title = key
+    for acid, atitle in asg_keys:
+        short, long_ = sorted((title, atitle), key=len)
+        if acid == cid and len(short) >= MIN_PREFIX_KEY and long_.startswith(short):
+            return True
+    return False
+
+
 def _trim_day(day):
     """Keep past-due assignments only if Canvas still lists them as missing (submitted ones drop off);
     drop homepage "continue" items and homepage items that duplicate an assignment by title."""
@@ -71,7 +86,7 @@ def _trim_day(day):
     # "continue" homepage items are multi-day work; the assignment shows up on its due day instead.
     asg_keys = {_title_key(a.get("course_id"), a.get("title")) for a in day.get("assignments", [])}
     tasks = [{**b, "items": [t for t in b.get("items", []) if t.get("type_label") != "continue"
-                             and _title_key(b.get("course_id"), t.get("title")) not in asg_keys]}
+                             and not _duplicates_assignment(_title_key(b.get("course_id"), t.get("title")), asg_keys)]}
              for b in day.get("tasks", [])]
     return {**day, "assignments": kept, "tasks": tasks}
 

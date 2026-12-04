@@ -321,3 +321,16 @@ def test_draft_skips_live_classes_for_ignored_class_courses(mock_client, client)
          patch("app._load_ignore", return_value={"class_course_ids": ["12"]}):
         items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
     assert [i["id"] for i in items] == ["class:7:10:00 AM", "asg:1"]
+
+
+@patch("app.canvas_client")
+def test_draft_dedupes_when_homepage_title_extends_assignment_title(mock_client, client):
+    day = _day(tasks=[{"course_id": "7", "course_name": "Adv", "items": [
+        {"title": "W13 Gratitude Discussion and follow- up- don't forgot to respond!"},
+        {"title": "Quiz"}]}])
+    day["assignments"] = [_asg("1", None) | {"title": "W13 Gratitude Discussion and follow- up"},
+                          _asg("2", None) | {"title": "Quiz 2 review"}]
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        labels = [i["label"] for i in client.get(f"/api/review?date={D}").get_json()["draft"]["items"]]
+    assert labels == ["Quiz", "W13 Gratitude Discussion and follow- up", "Quiz 2 review"]
