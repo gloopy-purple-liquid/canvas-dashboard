@@ -252,9 +252,8 @@ def test_draft_drops_past_due_unless_missing(mock_client, client):
     _login(client)
     with patch("app.build_day", return_value=day):
         items = client.get(f"/api/review?date={D}").get_json()["draft"]["items"]
-    assert [i["id"] for i in items] == ["asg:2", "asg:3", "asg:4"]
-    assert items[0]["label"] == "Catch-up: A2" and items[0]["late"] is True
-    assert items[1]["label"] == "A3" and not items[1].get("late")
+    assert [i["id"] for i in items] == ["asg:3", "asg:4"]
+    assert not items[0].get("late")
 
 
 @patch("app.canvas_client")
@@ -334,3 +333,35 @@ def test_draft_dedupes_when_homepage_title_extends_assignment_title(mock_client,
     with patch("app.build_day", return_value=day):
         labels = [i["label"] for i in client.get(f"/api/review?date={D}").get_json()["draft"]["items"]]
     assert labels == ["Quiz", "W13 Gratitude Discussion and follow- up", "Quiz 2 review"]
+
+
+@patch("app.canvas_client")
+def test_catch_ups_go_to_parent_only_list(mock_client, client):
+    day = _day()
+    day["today_start_utc"] = "2026-12-02T08:00:00Z"
+    day["assignments"] = [_asg("2", "2026-11-26T07:59:00Z"),
+                          _asg("9", "2026-11-26T07:59:00Z") | {"title": "W13 Math Notes Upload"}]
+    mock_client.get_missing_assignments.return_value = [{"id": 2}, {"id": 9}]
+    _login(client)
+    with patch("app.build_day", return_value=day), \
+         patch("app._load_ignore", return_value={"title_patterns": ["math notes upload"]}):
+        draft = client.get(f"/api/review?date={D}").get_json()["draft"]
+    assert draft["items"] == []
+    assert draft["catch_up"] == [{"id": "2", "course_id": "7", "course_name": "Sci", "label": "A2",
+                                  "due_at": "2026-11-26T07:59:00Z"}]
+
+
+def test_stale_draft_rebuilt_when_fresh_requested(client, tmp_path):
+    import review
+    store.save_draft(str(tmp_path), D, {"items": [{"id": "old", "kind": "task", "source": "canvas"},
+                                               {"id": "m1", "kind": "task", "source": "manual"}],
+                                     "error": None, "built_at": "2026-12-01T23:00:00+00:00"})
+    with patch("review._build_draft", return_value={"items": [{"id": "new", "kind": "task"}],
+                                                    "error": None, "built_at": "2026-12-02T14:30:00+00:00"}) as b:
+        assert [i["id"] for i in review.get_or_build_draft(D)["items"]] == ["old", "m1"]
+        b.assert_not_called()
+        assert [i["id"] for i in review.get_or_build_draft(D, fresh=True)["items"]] == ["new", "m1"]
+        store.save_draft(str(tmp_path), D, {"items": [], "error": None,
+                                            "built_at": "2026-12-02T14:31:00+00:00"})
+        review.get_or_build_draft(D, fresh=True)
+    assert b.call_count == 1

@@ -11,7 +11,7 @@ from datetime import date as date_cls
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, session
 
 import store
-from day_items import (_short_course_name, day_to_items, is_iso_date, local_today, local_tzoffset,
+from day_items import (_local_tz, _short_course_name, day_to_items, is_iso_date, local_today, local_tzoffset,
                        normalize_time, sort_items)
 
 review_bp = Blueprint("review", __name__)
@@ -74,21 +74,23 @@ def _trim_day(day):
     drop homepage "continue" items and homepage items that duplicate an assignment by title."""
     start = day.get("today_start_utc") or ""
     missing = None
-    kept = []
+    kept, catch_up = [], []
     for a in day.get("assignments", []):
         if start and a.get("due_at") and a["due_at"] < start:
             if missing is None:
                 missing = _missing_ids()
-            if str(a["id"]) not in missing:
-                continue
-            a = {**a, "title": f"Catch-up: {a.get('title', '')}", "late": True}
+            if str(a["id"]) in missing:  # parents-only: never on the student's list
+                catch_up.append({"id": str(a["id"]), "course_id": str(a.get("course_id") or ""),
+                                 "course_name": _short_course_name(a.get("course_name", "")),
+                                 "label": a.get("title", ""), "due_at": a["due_at"]})
+            continue
         kept.append(a)
     # "continue" homepage items are multi-day work; the assignment shows up on its due day instead.
     asg_keys = {_title_key(a.get("course_id"), a.get("title")) for a in day.get("assignments", [])}
     tasks = [{**b, "items": [t for t in b.get("items", []) if t.get("type_label") != "continue"
                              and not _duplicates_assignment(_title_key(b.get("course_id"), t.get("title")), asg_keys)]}
              for b in day.get("tasks", [])]
-    return {**day, "assignments": kept, "tasks": tasks}
+    return {**day, "assignments": kept, "tasks": tasks, "catch_up": catch_up}
 
 
 def _drop_ignored_titles(items):
@@ -105,9 +107,10 @@ def _drop_ignored_titles(items):
 def _build_draft(date):
     try:
         day = _trim_day(_app().build_day(date, local_tzoffset(date)))
-        return {"items": _drop_ignored_titles(day_to_items(day)), "error": None, "built_at": _now()}
+        return {"items": _drop_ignored_titles(day_to_items(day)), "error": None, "built_at": _now(),
+                "catch_up": _drop_ignored_titles(day.get("catch_up", []))}
     except Exception as exc:
-        return {"items": [], "error": str(exc), "built_at": _now()}
+        return {"items": [], "error": str(exc), "built_at": _now(), "catch_up": []}
 
 
 def _now():
@@ -133,10 +136,19 @@ def _stale_error(draft):
     return (datetime.now(timezone.utc) - built).total_seconds() > ERROR_RETRY_SECONDS
 
 
-def get_or_build_draft(date):
+def _built_before(draft, date):
+    try:
+        built = datetime.fromisoformat(draft.get("built_at") or "")
+    except ValueError:
+        return True
+    return built.astimezone(_local_tz()).date().isoformat() < date
+
+
+def get_or_build_draft(date, fresh=False):
+    """fresh=True (the morning alert): rebuild a draft saved on an earlier day, keeping manual items."""
     with _lock:
         draft = store.load_draft(store.data_dir(), date)
-        if draft is None or _stale_error(draft):
+        if draft is None or _stale_error(draft) or (fresh and _built_before(draft, date)):
             draft = _merge_manual(_build_draft(date), draft)
             store.save_draft(store.data_dir(), date, draft)
         return draft

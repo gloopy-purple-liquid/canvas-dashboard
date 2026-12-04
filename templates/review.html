@@ -61,6 +61,10 @@
   <div class="card" id="classes"></div>
   <h2>Tasks</h2>
   <div class="card" id="tasks"></div>
+  <section id="catchup-wrap" hidden>
+    <h2>Catch-up (only parents see this)</h2>
+    <div class="card" id="catchup"></div>
+  </section>
   <div class="canvas-links" id="canvas-links"></div>
 </main>
 
@@ -115,6 +119,9 @@ function render() {
   const tasks = draft.items.filter(i => i.kind === "task");
   $("classes").innerHTML = (classes.length ? classes.map(row).join("") : '<div class="empty">No classes found.</div>') + addButton("class");
   $("tasks").innerHTML = (tasks.length ? tasks.map(row).join("") : '<div class="empty">No tasks found.</div>') + addButton("task");
+  const catchUp = draft.catch_up || [];
+  $("catchup-wrap").hidden = !catchUp.length;
+  $("catchup").innerHTML = catchUp.map(c => `<div class="row"><a href="${esc(CANVAS)}/courses/${esc(c.course_id)}/assignments/${esc(c.id)}" target="_blank">${esc(c.label)} ↗</a> <span style="color:var(--muted);font-size:14px">${esc(c.course_name)} · was due ${esc(new Date(c.due_at).toLocaleDateString([], { weekday: "short", month: "numeric", day: "numeric" }))}</span></div>`).join("");
   $("canvas-links").innerHTML = "Compare in Canvas: " + courses.map(c => `<a href="${esc(CANVAS)}/courses/${esc(c.id)}" target="_blank">${esc(c.name)} ↗</a>`).join("");
 }
 

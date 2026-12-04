@@ -142,3 +142,11 @@ def test_parents_alerted_when_canvas_failed(env):
         due = scheduler.due_notifications(at("06:31"), env)
     assert keys(due) == ["draft_error:mobile_app_a", "draft_error:mobile_app_b"]
     assert "Canvas" in due[0][3]
+
+
+def test_draft_ready_mentions_catch_ups_and_asks_fresh(env):
+    d = _draft([_cls("c", "10:00 AM")]) | {"catch_up": [{"label": "A"}, {"label": "B"}]}
+    with patch("scheduler.get_or_build_draft", return_value=d) as g:
+        due = scheduler.due_notifications(at("06:31"), env)
+    g.assert_called_with(WED, fresh=True)
+    assert due[0][3] == "Today's list is ready to check (2 catch-ups for you)"
