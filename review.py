@@ -46,11 +46,13 @@ def _missing_ids():
 
 
 _WEEK_DATE_PREFIX = re.compile(r"^\s*(w\d+\w*)?[\s:_-]*(\d{1,2}/\d{1,2})?")
+_ACTION_LABEL = re.compile(r"^\s*(submit|complete|turn in|do)\s*:\s*")
 
 
 def _title_key(course_id, title):
-    """'W13:12/4 Exit Ticket' and 'EXIT TICKET' in the same course compare equal."""
-    rest = _WEEK_DATE_PREFIX.sub("", (title or "").lower(), count=1)
+    """'W13:12/4 Exit Ticket', 'SUBMIT : Exit Ticket' and 'EXIT TICKET' in the same course compare equal."""
+    rest = _ACTION_LABEL.sub("", (title or "").lower(), count=1)
+    rest = _WEEK_DATE_PREFIX.sub("", rest, count=1)
     return str(course_id), re.sub(r"[^a-z0-9]+", "", rest)
 
 

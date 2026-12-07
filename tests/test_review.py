@@ -336,6 +336,18 @@ def test_draft_dedupes_when_homepage_title_extends_assignment_title(mock_client,
 
 
 @patch("app.canvas_client")
+def test_draft_dedupes_homepage_action_label_prefix(mock_client, client):
+    """PE homepage 'SUBMIT : WSQ' is the same work as assignment 'W14: WSQ'."""
+    day = _day(tasks=[{"course_id": "7", "course_name": "PE", "items": [
+        {"title": "SUBMIT : WSQ"}, {"title": "ATTEND: Office hours"}]}])
+    day["assignments"] = [_asg("1", None) | {"title": "W14: WSQ"}]
+    _login(client)
+    with patch("app.build_day", return_value=day):
+        labels = [i["label"] for i in client.get(f"/api/review?date={D}").get_json()["draft"]["items"]]
+    assert labels == ["ATTEND: Office hours", "W14: WSQ"]
+
+
+@patch("app.canvas_client")
 def test_catch_ups_go_to_parent_only_list(mock_client, client):
     day = _day()
     day["today_start_utc"] = "2026-12-02T08:00:00Z"
