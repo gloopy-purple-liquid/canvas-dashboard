@@ -377,3 +377,84 @@ def test_stale_draft_rebuilt_when_fresh_requested(client, tmp_path):
                                             "built_at": "2026-12-02T14:31:00+00:00"})
         review.get_or_build_draft(D, fresh=True)
     assert b.call_count == 1
+
+
+CU = {"id": "805196", "course_id": "7", "course_name": "Sci",
+      "label": "Quarter 2 Communicate with my Teacher", "due_at": "2026-12-05T07:59:59Z"}
+
+
+def _catch_up_day():
+    day = _day()
+    day["today_start_utc"] = "2026-12-02T08:00:00Z"
+    day["assignments"] = [_asg("805196", "2026-12-01T07:59:00Z") | {"title": CU["label"]}]
+    return day
+
+
+@patch("app.canvas_client")
+def test_parent_adds_catch_up_to_student_list(mock_client, client):
+    mock_client.get_missing_assignments.return_value = [{"id": 805196}]
+    _login(client)
+    with patch("app.build_day", return_value=_catch_up_day()):
+        client.get(f"/api/review?date={D}")
+        r = client.post("/api/review/catch-up", json={"date": D, "id": "805196"})
+        assert r.status_code == 201
+        draft = client.get(f"/api/review?date={D}").get_json()["draft"]
+    assert [i["label"] for i in draft["items"]] == [CU["label"]]
+    assert draft["items"][0]["course_name"] == "Sci"
+    assert draft["catch_up"] == []
+
+
+@patch("app.canvas_client")
+def test_added_catch_up_survives_rebuild_without_reappearing_as_catch_up(mock_client, client):
+    mock_client.get_missing_assignments.return_value = [{"id": 805196}]
+    _login(client)
+    with patch("app.build_day", return_value=_catch_up_day()):
+        client.get(f"/api/review?date={D}")
+        client.post("/api/review/catch-up", json={"date": D, "id": "805196"})
+        draft = client.post(f"/api/review/rebuild?date={D}").get_json()
+    assert [i["label"] for i in draft["items"]] == [CU["label"]]
+    assert draft["catch_up"] == []
+
+
+@patch("app.canvas_client")
+def test_removing_added_catch_up_puts_it_back_in_catch_up(mock_client, client):
+    mock_client.get_missing_assignments.return_value = [{"id": 805196}]
+    _login(client)
+    with patch("app.build_day", return_value=_catch_up_day()):
+        client.get(f"/api/review?date={D}")
+        item = client.post("/api/review/catch-up", json={"date": D, "id": "805196"}).get_json()
+        client.delete(f"/api/review/items/{item['id']}?date={D}")
+        draft = client.get(f"/api/review?date={D}").get_json()["draft"]
+    assert draft["items"] == []
+    assert [c["id"] for c in draft["catch_up"]] == ["805196"]
+
+
+@patch("app.canvas_client")
+def test_unknown_catch_up_is_404(mock_client, client):
+    _login(client)
+    with patch("app.build_day", return_value=_day()):
+        assert client.post("/api/review/catch-up", json={"date": D, "id": "nope"}).status_code == 404
+
+
+@patch("app.canvas_client")
+def test_parent_note_on_item_kept_on_rebuild_and_printed(mock_client, client):
+    _login(client)
+    with patch("app.build_day", return_value=ONE_CLASS):
+        item = client.get(f"/api/review?date={D}").get_json()["draft"]["items"][0]
+        r = client.patch(f"/api/review/items/{item['id']}", json={"date": D, "note": " can be email or text "})
+        assert r.get_json()["note"] == "can be email or text"
+        draft = client.post(f"/api/review/rebuild?date={D}").get_json()
+        assert draft["items"][0]["note"] == "can be email or text"
+        html = client.get(f"/print?date={D}").get_data(as_text=True)
+    assert "can be email or text" in html
+
+
+@patch("app.canvas_client")
+def test_manual_item_with_note(mock_client, client):
+    mock_client.get_active_courses.return_value = []
+    mock_client.get_front_page.return_value = None
+    _login(client)
+    with patch("app.build_day", return_value=_day()):
+        item = client.post("/api/review/items", json={"date": D, "kind": "task", "label": "Gratitude",
+                                                      "note": "Work on with Mom"}).get_json()
+    assert item["note"] == "Work on with Mom"

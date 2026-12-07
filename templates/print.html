@@ -15,6 +15,7 @@
   li { padding: 6px 0; display: flex; gap: 12px; align-items: baseline; }
   .box { font-size: 26px; line-height: 1; }
   .time { font-weight: bold; min-width: 90px; }
+  .note { display: block; font-size: 17px; font-style: italic; color: #444; }
   .nav { margin-bottom: 20px; font-family: system-ui, sans-serif; font-size: 16px; }
   @media print { .nav { display: none; } body { margin: 0 auto; } }
 </style>
@@ -26,13 +27,13 @@
 {% if is_draft %}<div class="banner">DRAFT, not yet checked</div>{% endif %}
 {% if classes %}
 <h2>Classes</h2>
-<ul>{% for i in classes %}<li><span class="box">☐</span><span class="time">{{ i.time or "" }}</span><span>{{ i.label }}</span></li>{% endfor %}</ul>
+<ul>{% for i in classes %}<li><span class="box">☐</span><span class="time">{{ i.time or "" }}</span><span>{{ i.label }}{% if i.note %}<span class="note">{{ i.note }}</span>{% endif %}</span></li>{% endfor %}</ul>
 {% endif %}
 {% if task_groups %}
 <h2>Tasks</h2>
 {% for course, items in task_groups %}
 <h3>{{ course or "Other" }}</h3>
-<ul>{% for i in items %}<li><span class="box">☐</span><span>{{ i.label }}{% if i.optional %} <em>(optional)</em>{% endif %}</span></li>{% endfor %}</ul>
+<ul>{% for i in items %}<li><span class="box">☐</span><span>{{ i.label }}{% if i.optional %} <em>(optional)</em>{% endif %}{% if i.note %}<span class="note">{{ i.note }}</span>{% endif %}</span></li>{% endfor %}</ul>
 {% endfor %}
 {% endif %}
 {% if not classes and not task_groups %}<p>Nothing on the list.</p>{% endif %}

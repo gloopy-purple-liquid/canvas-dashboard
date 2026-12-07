@@ -123,8 +123,16 @@ ERROR_RETRY_SECONDS = 600
 
 
 def _merge_manual(fresh, old):
-    fresh["items"] = sort_items(fresh["items"] + [i for i in (old or {}).get("items", [])
-                                                  if i.get("source") == "manual"])
+    """Keep parent-added items (incl. catch-ups moved to the list) and parent notes across a rebuild."""
+    old_items = (old or {}).get("items", [])
+    notes = {i["id"]: i["note"] for i in old_items if i.get("note")}
+    for i in fresh["items"]:
+        if i["id"] in notes:
+            i["note"] = notes[i["id"]]
+    manual = [i for i in old_items if i.get("source") == "manual"]
+    fresh["items"] = sort_items(fresh["items"] + manual)
+    added = {i.get("catch_up", {}).get("id") for i in manual if i.get("catch_up")}
+    fresh["catch_up"] = [c for c in fresh.get("catch_up", []) if c["id"] not in added]
     return fresh
 
 
@@ -241,6 +249,8 @@ def api_add_item():
             "course_name": course_name, "label": label, "time": normalize_time(body.get("time")) if kind == "class" else None,
             "zoom_url": zoom, "url": None, "optional": False, "submittable": False,
             "content_id": None, "done_canvas": False, "source": "manual"}
+    if (body.get("note") or "").strip():
+        item["note"] = body["note"].strip()
     get_or_build_draft(date)
     with _lock:
         draft = store.load_draft(store.data_dir(), date)
@@ -275,6 +285,8 @@ def api_edit_item(item_id):
             item["time"] = normalize_time(body["time"])
         if "course_id" in body:
             item["course_id"] = str(body["course_id"]) if body["course_id"] else None
+        if "note" in body:
+            item["note"] = str(body["note"] or "").strip()
         draft["items"] = sort_items(draft["items"])
         store.save_draft(store.data_dir(), date, draft)
     return jsonify(item)
@@ -290,10 +302,34 @@ def api_delete_item(item_id):
         if item is None:
             return jsonify({"error": "not found"}), 404
         draft["items"].remove(item)
+        if item.get("catch_up"):  # back to the parents-only list
+            draft["catch_up"] = draft.get("catch_up", []) + [item["catch_up"]]
         store.save_draft(store.data_dir(), date, draft)
     if item.get("source") == "canvas":
         store.log_miss(store.data_dir(), {"type": "extra", **item, "date": date})
     return jsonify({"ok": True})
+
+
+@review_bp.route("/api/review/catch-up", methods=["POST"])
+@parent_required
+def api_add_catch_up():
+    """Move a parents-only catch-up onto the student's list (kept across rebuilds like a manual item)."""
+    body = request.get_json() or {}
+    date = _date_arg(body)
+    get_or_build_draft(date)
+    with _lock:
+        draft = store.load_draft(store.data_dir(), date)
+        cu = next((c for c in draft.get("catch_up", []) if c["id"] == str(body.get("id"))), None)
+        if cu is None:
+            return jsonify({"error": "not found"}), 404
+        item = {"id": "catchup:" + cu["id"], "kind": "task", "course_id": cu.get("course_id") or None,
+                "course_name": cu.get("course_name", ""), "label": cu["label"], "time": None,
+                "zoom_url": None, "url": None, "optional": False, "submittable": True,
+                "content_id": cu["id"], "done_canvas": False, "source": "manual", "catch_up": cu}
+        draft["catch_up"] = [c for c in draft["catch_up"] if c is not cu]
+        draft["items"] = sort_items(draft["items"] + [item])
+        store.save_draft(store.data_dir(), date, draft)
+    return jsonify(item), 201
 
 
 @review_bp.route("/api/review/rebuild", methods=["POST"])

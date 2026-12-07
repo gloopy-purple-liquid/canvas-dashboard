@@ -28,6 +28,7 @@
   .item.optional { opacity: .6; }
   .text { flex: 1; min-width: 0; }
   .course { font-size: 14px; color: var(--muted); }
+  .note { font-size: 15px; font-style: italic; color: var(--muted); margin-top: 2px; }
   .time { font-weight: 700; flex: 0 0 auto; min-width: 92px; }
   .join { flex: 0 0 auto; font-size: 18px; font-weight: 700; background: var(--accent); color: #fff; text-decoration: none; padding: 12px 18px; border-radius: 12px; }
   .msg { text-align: center; margin-top: 18vh; font-size: 24px; color: var(--muted); }
@@ -81,7 +82,7 @@ function classRow(i) {
   return `<div class="item class tappable ${i.done ? "done" : ""}" data-id="${esc(i.id)}">
     <span class="check">${i.done ? "✓" : ""}</span>
     <span class="time">${esc(i.time || "")}</span>
-    <div class="text"><div class="course">${esc(i.course_name)}</div><div class="label">${esc(i.label)}</div></div>
+    <div class="text"><div class="course">${esc(i.course_name)}</div><div class="label">${esc(i.label)}</div>${i.note ? `<div class="note">${esc(i.note)}</div>` : ""}</div>
     ${showJoin ? `<a class="join" href="${esc(i.zoom_url)}" target="_blank" rel="noopener">Join</a>` : ""}
   </div>`;
 }
@@ -89,7 +90,7 @@ function classRow(i) {
 function taskRow(i) {
   return `<div class="item task tappable ${i.done ? "done" : ""} ${i.optional ? "optional" : ""}" data-id="${esc(i.id)}">
     <span class="check">${i.done ? "✓" : ""}</span>
-    <div class="text"><div class="course">${esc(i.course_name)}${i.optional ? " · optional" : ""}</div><div class="label">${esc(i.label)}</div></div>
+    <div class="text"><div class="course">${esc(i.course_name)}${i.optional ? " · optional" : ""}</div><div class="label">${esc(i.label)}</div>${i.note ? `<div class="note">${esc(i.note)}</div>` : ""}</div>
   </div>`;
 }
 
