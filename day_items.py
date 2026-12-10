@@ -3,6 +3,8 @@ import hashlib
 import re
 from datetime import datetime
 
+_ASSIGNMENT_LINK = re.compile(r"/courses/\d+/assignments/(\d+)")
+
 
 def _time_sort_key(time_str):
     try:
@@ -57,10 +59,14 @@ def day_to_items(day):
         cname = _short_course_name(block.get("course_name", ""))
         for it in block.get("items", []):
             suffix = it.get("content_id") or hashlib.sha1(it.get("title", "").encode()).hexdigest()[:10]
+            content_id, submittable = it.get("content_id"), bool(it.get("submittable"))
+            linked = _ASSIGNMENT_LINK.search(it.get("url") or "")
+            if not content_id and linked:  # homepage item that links straight to an assignment
+                content_id, submittable = linked.group(1), True
             tasks.append(_item(
                 id=f"task:{cid}:{suffix}", course_id=cid, course_name=cname,
                 label=it.get("title", ""), url=it.get("url"), optional=bool(it.get("optional")),
-                submittable=bool(it.get("submittable")), content_id=it.get("content_id"),
+                submittable=submittable, content_id=content_id,
                 done_canvas=bool(it.get("submitted")),
             ))
 

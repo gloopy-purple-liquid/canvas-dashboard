@@ -61,3 +61,14 @@ def test_day_to_items_classes_sorted_by_time_unparseable_last():
 
 def test_day_to_items_empty_day():
     assert day_to_items(_day()) == []
+
+
+def test_homepage_task_linking_an_assignment_is_checked_against_canvas():
+    day = {"schedule": [], "assignments": [], "tasks": [{"course_id": "11898", "course_name": "Hum", "items": [
+        {"title": "W14 - i-Ready: Growth Check",
+         "url": "https://orca.instructure.com/courses/11898/assignments/808927"},
+        {"title": "SUBMIT : WSQ", "url": "https://orca.instructure.com/courses/11394/quizzes/322267"}]}]}
+    growth, quiz = day_to_items(day)
+    assert growth["content_id"] == "808927" and growth["submittable"] is True
+    assert growth["id"].startswith("task:11898:") and "808927" not in growth["id"]  # id unchanged
+    assert quiz["content_id"] is None and quiz["submittable"] is False
